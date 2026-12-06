@@ -3,6 +3,7 @@
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 pub const VARIANTS: [(&str, &str); 3] = [
@@ -62,6 +63,14 @@ pub struct Game {
     pub fulldouble: bool,
     pub shader: String,
     pub integer_scaling: String,
+    // Start
+    pub exe_params: String,
+    pub loadfix: bool,
+    pub loadfix_kb: i64,
+    /// Zusätzliche Laufwerke
+    pub mounts: Vec<Mount>,
+    /// Weitere DOSBox-Einstellungen als „abschnitt.einstellung“ → Wert (leer = DOSBox-Standard)
+    pub opts: BTreeMap<String, String>,
     // Statistik
     pub cover: String,
     pub playtime: i64,
@@ -109,6 +118,11 @@ impl Default for Game {
             fulldouble: false,
             shader: String::new(),
             integer_scaling: String::new(),
+            exe_params: String::new(),
+            loadfix: false,
+            loadfix_kb: 64,
+            mounts: Vec::new(),
+            opts: BTreeMap::new(),
             cover: String::new(),
             playtime: 0,
             play_count: 0,
@@ -117,6 +131,19 @@ impl Default for Game {
         }
     }
 }
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mount {
+    /// Laufwerksbuchstabe A–Z
+    pub drive: String,
+    /// dir | cdrom | floppy | iso | floppyimg
+    pub kind: String,
+    pub path: String,
+    pub label: String,
+}
+
+pub const MOUNT_KINDS: [&str; 5] = ["dir", "cdrom", "floppy", "iso", "floppyimg"];
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -183,10 +210,34 @@ pub fn apply_patch(g: &mut Game, patch: &Map<String, Value>) -> Result<(), Strin
     }
     s!(name, folder, exe, setup_exe, cd_image, dosbox, genre, year, developer, publisher,
        description, notes, machine, core, cycles, sbtype, mpu401, autoexec_before, autoexec_after, extra_conf,
-       output, frameskip, scaler, fullresolution, windowresolution, shader, integer_scaling);
-    b!(favorite, gus, fullscreen, aspect, exit_after, scaler_forced, fulldouble);
+       output, frameskip, scaler, fullresolution, windowresolution, shader, integer_scaling, exe_params);
+    b!(favorite, gus, fullscreen, aspect, exit_after, scaler_forced, fulldouble, loadfix);
     if let Some(v) = patch.get("memsize") {
         g.memsize = val_i64(v).unwrap_or(16);
+    }
+    if let Some(v) = patch.get("loadfix_kb") {
+        g.loadfix_kb = val_i64(v).unwrap_or(64);
+    }
+    if let Some(Value::Object(o)) = patch.get("opts") {
+        for (k, v) in o {
+            let v = single_line(&val_str(v));
+            if v.is_empty() {
+                g.opts.remove(k);
+            } else {
+                g.opts.insert(k.clone(), v);
+            }
+        }
+    }
+    if let Some(Value::Array(list)) = patch.get("mounts") {
+        g.mounts = list
+            .iter()
+            .filter_map(|m| {
+                let o = m.as_object()?;
+                let get = |k: &str| o.get(k).map(val_str).unwrap_or_default();
+                Some(Mount { drive: get("drive"), kind: get("kind"), path: get("path"), label: get("label") })
+            })
+            .filter(|m| !m.path.trim().is_empty())
+            .collect();
     }
     clean_game(g)
 }
@@ -238,6 +289,37 @@ pub fn clean_game(g: &mut Game) -> Result<(), String> {
         "" => String::new(),
         v => v.parse::<u32>().map(|n| n.min(10).to_string()).map_err(|_| "Frameskip: bitte eine Zahl von 0 bis 10.".to_string())?,
     };
+
+    // Weitere Einstellungen: nur gültige Namen, Werte einzeilig
+    static KEY_RE: OnceLock<Regex> = OnceLock::new();
+    let key_re = KEY_RE.get_or_init(|| Regex::new(r"^[a-z0-9_]+\.[a-z0-9_]+$").unwrap());
+    let opts = std::mem::take(&mut g.opts);
+    for (k, v) in opts {
+        let k = k.trim().to_lowercase();
+        if !key_re.is_match(&k) || k.starts_with("autoexec.") {
+            return Err(format!("Ungültige Einstellung „{k}“."));
+        }
+        let v = single_line(&v);
+        if !v.is_empty() {
+            g.opts.insert(k, v);
+        }
+    }
+    g.exe_params = single_line(&g.exe_params);
+    g.loadfix_kb = g.loadfix_kb.clamp(1, 640);
+    for m in g.mounts.iter_mut() {
+        m.drive = m.drive.trim().to_uppercase();
+        m.path = single_line(&m.path);
+        m.label = single_line(&m.label).chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(11).collect();
+        if m.drive.len() != 1 || !m.drive.chars().all(|c| c.is_ascii_uppercase()) || m.drive == "C" {
+            return Err(format!("Laufwerk „{}“: bitte einen Buchstaben A–Z außer C angeben.", m.drive));
+        }
+        if !MOUNT_KINDS.contains(&m.kind.as_str()) {
+            m.kind = "dir".into();
+        }
+        if m.path.contains('"') {
+            return Err("Pfade dürfen keine Anführungszeichen enthalten.".into());
+        }
+    }
 
     if g.name.is_empty() {
         return Err("Bitte einen Namen eingeben.".into());

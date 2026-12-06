@@ -8,7 +8,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 const state = {
   games: [], settings: null, status: { running: [], dosbox_ok: true, scrapers: [] },
-  search: '', filter: 'all', genre: '', sort: 'name', openDetail: null,
+  search: '', filter: 'all', genre: '', sort: 'name', sortDesc: false, view: 'grid', openDetail: null,
 };
 
 /* ---------------------------------------------------------------- Backend (Tauri) */
@@ -157,9 +157,13 @@ function visibleGames() {
     playtime: (a, b) => (b.playtime || 0) - (a.playtime || 0) || byName(a, b),
     year: (a, b) => (parseInt(a.year) || 9999) - (parseInt(b.year) || 9999) || byName(a, b),
     added: (a, b) => (b.added || 0) - (a.added || 0) || byName(a, b),
+    genre: (a, b) => (a.genre || '~').localeCompare(b.genre || '~', 'de') || byName(a, b),
+    developer: (a, b) => (a.developer || '~').localeCompare(b.developer || '~', 'de') || byName(a, b),
+    publisher: (a, b) => (a.publisher || '~').localeCompare(b.publisher || '~', 'de') || byName(a, b),
   };
   const sortKey = state.filter === 'recent' ? 'recent' : state.sort;
-  return list.sort(sorts[sortKey] || byName);
+  list.sort(sorts[sortKey] || byName);
+  return state.sortDesc ? list.reverse() : list;
 }
 
 function render() {
@@ -184,6 +188,8 @@ function render() {
     return;
   }
   empty.classList.add('hidden');
+  grid.className = state.view === 'table' ? 'table-wrap' : 'grid';
+  if (state.view === 'table') return renderTable(list, grid);
   grid.innerHTML = list.map((g) => {
     const run = isRunning(g.id);
     const sub = [g.year, (g.genre || '').split(',')[0]].filter(Boolean).join(' · ');
@@ -198,6 +204,32 @@ function render() {
         <div class="sub">${g.playtime ? '⏱ ' + fmtTime(g.playtime) : 'noch nicht gespielt'}</div></div>
     </div>`;
   }).join('');
+}
+
+const COLUMNS = [
+  ['fav', '★', null], ['name', 'Titel', 'name'], ['year', 'Jahr', 'year'], ['genre', 'Genre', 'genre'],
+  ['developer', 'Entwickler', 'developer'], ['publisher', 'Publisher', 'publisher'],
+  ['playtime', 'Spielzeit', 'playtime'], ['last_played', 'Zuletzt gespielt', 'recent'], ['play', '', null],
+];
+function renderTable(list, el) {
+  const arrow = (k) => (k && state.sort === k ? (state.sortDesc ? ' ▲' : ' ▼') : '');
+  el.innerHTML = `<table class="gtable"><thead><tr>${COLUMNS.map(([c, label, sk]) =>
+    `<th class="c-${c}${sk ? ' sortable' : ''}"${sk ? ` data-sort="${sk}"` : ''}>${label}${arrow(sk)}</th>`).join('')}</tr></thead>
+    <tbody>${list.map((g) => `<tr class="card${isRunning(g.id) ? ' running' : ''}" data-id="${g.id}" tabindex="0">
+      <td class="c-fav">${g.favorite ? '★' : ''}</td>
+      <td class="c-name"><span class="t-thumb">${g.cover ? `<img src="${coverUrl(g.cover)}" alt="" loading="lazy">` : ''}</span>${esc(g.name)}${isRunning(g.id) ? ' <span class="badge-run inline">● läuft</span>' : ''}</td>
+      <td>${esc(g.year)}</td><td>${esc(g.genre)}</td><td>${esc(g.developer)}</td><td>${esc(g.publisher)}</td>
+      <td>${g.playtime ? fmtTime(g.playtime) : '—'}</td><td>${g.last_played ? fmtDate(g.last_played) : '—'}</td>
+      <td class="c-play"><button class="btn icon play-mini" data-play="${g.id}" title="Spielen">▶</button></td>
+    </tr>`).join('')}</tbody></table>`;
+  $$('th[data-sort]', el).forEach((th) => (th.onclick = () => {
+    const k = th.dataset.sort;
+    if (state.sort === k) state.sortDesc = !state.sortDesc;
+    else { state.sort = k; state.sortDesc = false; }
+    if ([...$('#sort').options].some((o) => o.value === k)) $('#sort').value = k;
+    save('sort', state.sort);
+    render();
+  }));
 }
 
 async function launch(id, mode = 'play') {
@@ -335,6 +367,12 @@ const OUTPUTS_STAGING = [['', 'Standard'], ['opengl', 'opengl'], ['texture', 'te
 const SCALERS = [['', 'Standard'], ...['none', 'normal2x', 'normal3x', 'advmame2x', 'advmame3x', 'advinterp2x', 'advinterp3x', 'hq2x', 'hq3x', '2xsai', 'super2xsai', 'supereagle', 'tv2x', 'tv3x', 'rgb2x', 'rgb3x', 'scan2x', 'scan3x'].map((x) => [x, x])];
 const MPU = [['intelligent', 'Intelligent (Standard)'], ['uart', 'UART'], ['none', 'Aus']];
 
+// Hilfen für die Felder
+const TRI = [['', 'Standard'], ['true', 'An'], ['false', 'Aus']];
+const opts = (...vals) => [['', 'Standard'], ...vals.map((v) => (Array.isArray(v) ? v : [String(v), String(v)]))];
+const CL = ['classic', 'x'], ST = ['staging'];
+const KEYBOARDS = ['auto', 'gr', 'us', 'uk', 'fr', 'sg', 'sf', 'it', 'sp', 'nl', 'dk', 'sv', 'no', 'su', 'po', 'cz', 'hu'];
+
 function editorFields() {
   const inst = state.settings?.installs || [];
   return {
@@ -342,9 +380,11 @@ function editorFields() {
       { key: 'name', label: 'Name', full: true },
       { key: 'folder', label: 'Spielordner (wird zu Laufwerk C:)', type: 'path', pick: 'folder', full: true },
       { key: 'exe', label: 'Start-Datei', type: 'path', pick: 'exe', hint: 'Relativ zum Spielordner, z. B. DOOM.EXE oder GAME\\START.BAT' },
+      { key: 'exe_params', label: 'Startparameter (optional)', hint: 'Werden an die Start-Datei angehängt, z. B. -nosound' },
       { key: 'setup_exe', label: 'Setup-Datei (optional)', type: 'path', pick: 'exe', hint: 'Z. B. SETUP.EXE für die Soundkarten-Einrichtung' },
-      { key: 'cd_image', label: 'CD-/Disketten-Image (optional)', type: 'path', pick: 'image', full: true, hint: '.iso/.cue wird zu D:, .img zu A:. Ein Ordner wird als CD-Laufwerk D: eingebunden.' },
       { key: 'dosbox', label: 'DOSBox-Version', type: 'select', options: [['', 'Standard (' + installName('') + ')'], ...inst.map((i) => [i.id, i.name])] },
+      { key: 'loadfix', label: 'loadfix verwenden („Packed file is corrupt“)', type: 'check' },
+      { key: 'loadfix_kb', label: 'loadfix-Speicher (KB)', type: 'number', min: 1, max: 640 },
       { key: 'favorite', label: '★ Favorit', type: 'check' },
     ],
     'Infos': [
@@ -362,10 +402,10 @@ function editorFields() {
       { key: 'core', label: 'CPU-Kern', type: 'select', options: CORES },
       { key: 'cycles', label: 'CPU-Zyklen (Geschwindigkeit)', type: 'combo', options: ['auto', 'max', '3000', '8000', '20000', '50000'], hint: 'auto, max oder eine Zahl. Läuft ein Spiel zu schnell → kleinere Zahl.' },
       { key: 'memsize', label: 'Arbeitsspeicher (MB)', type: 'number', min: 1, max: 256 },
-      { section: 'Sound' },
-      { key: 'sbtype', label: 'Soundkarte', type: 'select', options: SBTYPES },
-      { key: 'mpu401', label: 'MIDI (MPU-401)', type: 'select', options: MPU },
-      { key: 'gus', label: 'Gravis Ultrasound aktivieren', type: 'check' },
+      { section: 'DOS-Speicher' },
+      { key: 'opt:dos.xms', label: 'XMS', type: 'select', options: TRI },
+      { key: 'opt:dos.ems', label: 'EMS', type: 'select', options: TRI },
+      { key: 'opt:dos.umb', label: 'UMB', type: 'select', options: TRI },
     ],
     'Anzeige': [
       { section: 'Allgemein' },
@@ -373,24 +413,78 @@ function editorFields() {
       { key: 'aspect', label: 'Seitenverhältnis 4:3 korrigieren', type: 'check' },
       { key: 'output', label: 'Ausgabe', type: 'select', options: OUTPUTS_CLASSIC, variants: ['classic'] },
       { key: 'output', label: 'Ausgabe', type: 'select', options: OUTPUTS_X, variants: ['x'] },
-      { key: 'output', label: 'Ausgabe', type: 'select', options: OUTPUTS_STAGING, variants: ['staging'] },
-      { key: 'fulldouble', label: 'Doppelte Pufferung (Vollbild)', type: 'check', variants: ['classic', 'x'] },
-      { section: 'Skalierung', variants: ['classic', 'x'] },
-      { key: 'scaler', label: 'Scaler', type: 'select', options: SCALERS, variants: ['classic', 'x'] },
-      { key: 'scaler_forced', label: 'Scaler erzwingen („forced“)', type: 'check', variants: ['classic', 'x'] },
-      { key: 'frameskip', label: 'Frameskip', type: 'select', options: [['', 'Standard'], ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => [String(n), String(n)])], variants: ['classic', 'x'] },
-      { section: 'Bildqualität', variants: ['staging'] },
-      { key: 'shader', label: 'Shader', type: 'combo', options: ['crt-auto', 'crt-auto-machine', 'crt-auto-arcade', 'sharp', 'bilinear', 'nearest'], variants: ['staging'], hint: 'crt-auto = Röhrenmonitor-Look (Standard), sharp = scharfe Pixel. Leer = Standard.' },
-      { key: 'integer_scaling', label: 'Integer-Skalierung', type: 'select', options: [['', 'Standard'], ['auto', 'Automatisch'], ['vertical', 'Vertikal'], ['horizontal', 'Horizontal'], ['off', 'Aus']], variants: ['staging'] },
+      { key: 'output', label: 'Ausgabe', type: 'select', options: OUTPUTS_STAGING, variants: ST },
+      { key: 'fulldouble', label: 'Doppelte Pufferung (Vollbild)', type: 'check', variants: CL },
+      { section: 'Skalierung', variants: CL },
+      { key: 'scaler', label: 'Scaler', type: 'select', options: SCALERS, variants: CL },
+      { key: 'scaler_forced', label: 'Scaler erzwingen („forced“)', type: 'check', variants: CL },
+      { key: 'frameskip', label: 'Frameskip', type: 'select', options: opts(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10), variants: CL },
+      { section: 'Bildqualität', variants: ST },
+      { key: 'shader', label: 'Shader', type: 'combo', options: ['crt-auto', 'crt-auto-machine', 'crt-auto-arcade', 'sharp', 'bilinear', 'nearest'], variants: ST, hint: 'crt-auto = Röhrenmonitor-Look (Standard), sharp = scharfe Pixel. Leer = Standard.' },
+      { key: 'integer_scaling', label: 'Integer-Skalierung', type: 'select', options: [['', 'Standard'], ['auto', 'Automatisch'], ['vertical', 'Vertikal'], ['horizontal', 'Horizontal'], ['off', 'Aus']], variants: ST },
       { section: 'Auflösung' },
       { key: 'fullresolution', label: 'Vollbild-Auflösung', type: 'combo', options: ['original', 'desktop', '640x480', '800x600', '1024x768', '1280x960', '1280x1024', '1600x1200', '1920x1080'], hint: 'Leer = Standard. Eigene Werte als BreitexHöhe, z. B. 1440x1080.' },
-      { key: 'windowresolution', label: 'Fenstergröße', type: 'combo', options: ['original', '640x480', '800x600', '1024x768', '1280x960', '1600x1200'], variants: ['classic', 'x'], hint: 'Wirkt nur, wenn die Ausgabe nicht „surface“ ist.' },
-      { key: 'windowresolution', label: 'Fenstergröße', type: 'combo', options: ['default', 'small', 'medium', 'large', '1280x960', '1600x1200'], variants: ['staging'], hint: 'small/medium/large = relativ zur Bildschirmgröße.' },
+      { key: 'windowresolution', label: 'Fenstergröße', type: 'combo', options: ['original', '640x480', '800x600', '1024x768', '1280x960', '1600x1200'], variants: CL, hint: 'Wirkt nur, wenn die Ausgabe nicht „surface“ ist.' },
+      { key: 'windowresolution', label: 'Fenstergröße', type: 'combo', options: ['default', 'small', 'medium', 'large', '1280x960', '1600x1200'], variants: ST, hint: 'small/medium/large = relativ zur Bildschirmgröße.' },
+    ],
+    'Sound': [
+      { section: 'Sound Blaster' },
+      { key: 'sbtype', label: 'Soundkarte', type: 'select', options: SBTYPES },
+      { key: 'opt:sblaster.sbbase', label: 'Adresse', type: 'select', options: opts(220, 240, 260, 280, '2a0', '2c0', '2e0', 300) },
+      { key: 'opt:sblaster.irq', label: 'IRQ', type: 'select', options: opts(3, 5, 7, 9, 10, 11, 12) },
+      { key: 'opt:sblaster.dma', label: 'DMA', type: 'select', options: opts(0, 1, 3, 5, 6, 7) },
+      { key: 'opt:sblaster.hdma', label: 'High-DMA', type: 'select', options: opts(0, 1, 3, 5, 6, 7) },
+      { key: 'opt:sblaster.oplmode', label: 'FM-Chip (OPL)', type: 'select', options: opts('auto', 'cms', 'opl2', 'dualopl2', 'opl3', 'none'), variants: ['classic'] },
+      { key: 'opt:sblaster.oplmode', label: 'FM-Chip (OPL)', type: 'select', options: opts('auto', 'cms', 'opl2', 'dualopl2', 'opl3', 'opl3gold', 'esfm', 'none'), variants: ['x', 'staging'] },
+      { key: 'opt:sblaster.oplemu', label: 'OPL-Emulation', type: 'select', options: opts('default', 'compat', 'fast', 'mame'), variants: CL },
+      { section: 'Gravis Ultrasound' },
+      { key: 'gus', label: 'Gravis Ultrasound aktivieren', type: 'check' },
+      { key: 'opt:gus.ultradir', label: 'ULTRASND-Verzeichnis', variants: CL, hint: 'Standard: C:\\ULTRASND' },
+      { section: 'MIDI' },
+      { key: 'mpu401', label: 'MPU-401', type: 'select', options: MPU },
+      { key: 'opt:midi.mididevice', label: 'MIDI-Gerät', type: 'combo', options: ['default', 'win32', 'alsa', 'oss', 'coreaudio', 'coremidi', 'mt32', 'fluidsynth', 'none'], variants: CL },
+      { key: 'opt:midi.mididevice', label: 'MIDI-Gerät', type: 'combo', options: ['port', 'mt32', 'fluidsynth', 'soundcanvas', 'none'], variants: ST },
+      { key: 'opt:midi.midiconfig', label: 'MIDI-Konfiguration', hint: 'Z. B. die Nummer des MIDI-Ports' },
+      { section: 'Weitere' },
+      { key: 'opt:mixer.rate', label: 'Abtastrate', type: 'select', options: opts(48000, 44100, 22050, 11025) },
+      { key: 'opt:mixer.nosound', label: 'Ton komplett aus', type: 'select', options: TRI },
+      { key: 'opt:speaker.pcspeaker', label: 'PC-Lautsprecher', type: 'select', options: TRI, variants: CL },
+      { key: 'opt:speaker.tandy', label: 'Tandy-Sound', type: 'select', options: opts('auto', 'on', 'off'), variants: CL },
+      { key: 'opt:speaker.disney', label: 'Disney Sound Source', type: 'select', options: TRI, variants: CL },
+    ],
+    'Eingabe': [
+      { section: 'Maus' },
+      { key: 'opt:sdl.autolock', label: 'Maus beim Klick einfangen', type: 'select', options: TRI, variants: CL },
+      { key: 'opt:sdl.sensitivity', label: 'Mausempfindlichkeit (%)', type: 'combo', options: ['50', '100', '150', '200'], variants: CL },
+      { key: 'opt:mouse.mouse_capture', label: 'Maus einfangen', type: 'select', options: opts(['seamless', 'Nahtlos'], ['onclick', 'Beim Klick'], ['onstart', 'Beim Start'], ['nomouse', 'Keine Maus']), variants: ST },
+      { key: 'opt:mouse.mouse_sensitivity', label: 'Mausempfindlichkeit (%)', type: 'combo', options: ['50', '100', '150', '200'], variants: ST },
+      { section: 'Tastatur' },
+      { key: 'opt:dos.keyboardlayout', label: 'Tastaturlayout', type: 'combo', options: KEYBOARDS, variants: CL, hint: 'gr = Deutsch, us = Amerikanisch' },
+      { key: 'opt:dos.keyboard_layout', label: 'Tastaturlayout', type: 'combo', options: KEYBOARDS, variants: ST, hint: 'gr = Deutsch, us = Amerikanisch' },
+      { key: 'opt:sdl.usescancodes', label: 'Scancodes verwenden', type: 'select', options: TRI, variants: CL },
+      { key: 'opt:sdl.mapperfile', label: 'Tastenbelegungs-Datei (Mapper)', full: true, hint: 'Eigene Mapper-Datei für dieses Spiel, z. B. C:\\DOSBox\\doom.map' },
+      { section: 'Joystick' },
+      { key: 'opt:joystick.joysticktype', label: 'Joystick-Typ', type: 'select', options: opts('auto', '2axis', '4axis', '4axis_2', 'fcs', 'ch', 'none'), variants: CL },
+      { key: 'opt:joystick.joysticktype', label: 'Joystick-Typ', type: 'select', options: opts('auto', '2axis', '4axis', '4axis_2', 'fcs', 'ch', 'hidden', 'disabled'), variants: ST },
+      { key: 'opt:joystick.timed', label: 'Zeitgesteuerte Achsen', type: 'select', options: TRI },
+      { key: 'opt:joystick.autofire', label: 'Dauerfeuer', type: 'select', options: TRI },
+      { key: 'opt:joystick.swap34', label: 'Achsen 3 und 4 tauschen', type: 'select', options: TRI },
+      { key: 'opt:joystick.buttonwrap', label: 'Tasten umbrechen', type: 'select', options: TRI },
+    ],
+    'Laufwerke': [
+      { key: 'cd_image', label: 'CD-/Disketten-Image (Schnellwahl)', type: 'path', pick: 'image', full: true, hint: '.iso/.cue wird zu D:, .img zu A:. Ein Ordner wird als CD-Laufwerk D: eingebunden.' },
+      { key: 'mounts', label: 'Weitere Laufwerke', type: 'mounts', full: true },
     ],
     'Erweitert': [
-      { key: 'autoexec_before', label: 'Befehle vor dem Spielstart', type: 'textarea', full: true, hint: 'Z. B. zusätzliche Laufwerke: mount e "C:\\Daten"  ·  oder loadfix' },
+      { section: 'Netzwerk & Schnittstellen' },
+      { key: 'opt:ipx.ipx', label: 'IPX-Netzwerk', type: 'select', options: TRI },
+      { key: 'opt:serial.serial1', label: 'COM1', type: 'combo', options: ['dummy', 'disabled', 'modem', 'nullmodem', 'directserial realport:COM1'] },
+      { key: 'opt:serial.serial2', label: 'COM2', type: 'combo', options: ['dummy', 'disabled', 'modem', 'nullmodem', 'directserial realport:COM2'] },
+      { section: 'Autoexec' },
+      { key: 'autoexec_before', label: 'Befehle vor dem Spielstart', type: 'textarea', full: true },
       { key: 'autoexec_after', label: 'Befehle nach dem Spiel', type: 'textarea', full: true },
       { key: 'exit_after', label: 'DOSBox nach Spielende automatisch schließen', type: 'check', full: true },
+      { section: 'Eigene Einstellungen' },
       { key: 'extra_conf', label: 'Zusätzliche DOSBox-Einstellungen (.conf-Zeilen)', type: 'textarea', full: true, hint: 'Für alles, was oben fehlt. Abschnitte in eckigen Klammern, z. B.\n[sdl]\nfullresolution = desktop' },
     ],
   };
@@ -401,10 +495,23 @@ function fieldHTML(f, g) {
   if (f.section) return `<div class="section-title"${vattr}>${esc(f.section)}</div>`;
   return fieldInner(f, g).replace(/^<div class="([^"]*)"/, `<div class="$1"${vattr}`);
 }
-const fieldId = (f) => 'f_' + f.key + (f.variants ? '_' + f.variants.join('_') : '');
+const fieldId = (f) => 'f_' + f.key.replace(/[:.]/g, '_') + (f.variants ? '_' + f.variants.join('_') : '');
+const fieldValue = (f, g) => (f.key.startsWith('opt:') ? (g.opts || {})[f.key.slice(4)] ?? '' : g[f.key] ?? '');
+
+const DRIVES = 'ABDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+const MOUNT_KINDS = [['dir', 'Ordner'], ['cdrom', 'Ordner als CD-Laufwerk'], ['floppy', 'Ordner als Diskette'], ['iso', 'CD-Image (ISO/CUE)'], ['floppyimg', 'Disketten-Image (IMG)']];
+function mountRow(m) {
+  return `<div class="mount-row">
+    <select class="select" data-m="drive">${DRIVES.map((d) => `<option${d === m.drive ? ' selected' : ''}>${d}</option>`).join('')}</select>
+    <select class="select" data-m="kind">${MOUNT_KINDS.map(([k, l]) => `<option value="${k}"${k === m.kind ? ' selected' : ''}>${l}</option>`).join('')}</select>
+    <div class="path-row"><input class="input" data-m="path" value="${esc(m.path)}" placeholder="Pfad" spellcheck="false"><button class="btn" type="button" data-mpick>…</button></div>
+    <input class="input" data-m="label" value="${esc(m.label)}" placeholder="Name (optional)" maxlength="11">
+    <button class="btn danger" type="button" data-mdel title="Entfernen">✕</button>
+  </div>`;
+}
 
 function fieldInner(f, g) {
-  const v = g[f.key] ?? '';
+  const v = fieldValue(f, g);
   const id = fieldId(f);
   const hint = f.hint ? `<div class="hint">${esc(f.hint).replace(/\n/g, '<br>')}</div>` : '';
   const cls = 'field' + (f.full ? ' full' : '');
@@ -421,12 +528,16 @@ function fieldInner(f, g) {
       return `<div class="${cls}"><label for="${id}">${esc(f.label)}</label><input class="input" id="${id}" list="${id}_l" value="${esc(v)}"><datalist id="${id}_l">${f.options.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>${hint}</div>`;
     case 'number':
       return `<div class="${cls}"><label for="${id}">${esc(f.label)}</label><input class="input" type="number" id="${id}" value="${esc(v)}" min="${f.min}" max="${f.max}">${hint}</div>`;
+    case 'mounts':
+      return `<div class="${cls}"><label>${esc(f.label)}</label><div class="mounts" id="${id}">${(g.mounts || []).map(mountRow).join('')}</div>
+        <div><button class="btn" type="button" id="mAdd">+ Laufwerk hinzufügen</button></div>
+        <div class="hint">Laufwerk C: ist immer der Spielordner. Ordner und Images werden beim Start eingebunden.</div></div>`;
     default:
       return `<div class="${cls}"><label for="${id}">${esc(f.label)}</label><input class="input" id="${id}" value="${esc(v)}">${hint}</div>`;
   }
 }
 
-const DEFAULTS = { output: '', scaler: '', frameskip: '', shader: '', integer_scaling: '', fullresolution: '', windowresolution: '', machine: 'svga_s3', core: 'auto', cycles: 'auto', memsize: 16, sbtype: 'sb16', mpu401: 'intelligent', aspect: true, exit_after: true, dosbox: '' };
+const DEFAULTS = { loadfix_kb: 64, exe_params: '', mounts: [], opts: {}, output: '', scaler: '', frameskip: '', shader: '', integer_scaling: '', fullresolution: '', windowresolution: '', machine: 'svga_s3', core: 'auto', cycles: 'auto', memsize: 16, sbtype: 'sb16', mpu401: 'intelligent', aspect: true, exit_after: true, dosbox: '' };
 
 function openEditor(game) {
   const isNew = !game || !game.id;
@@ -482,15 +593,45 @@ function openEditor(game) {
     } catch (e) { fail(e); } finally { b.disabled = false; }
   }));
 
+  // Laufwerksliste
+  const mountsEl = $('#f_mounts', box);
+  const wireMount = (row) => {
+    $('[data-mdel]', row).onclick = () => row.remove();
+    $('[data-mpick]', row).onclick = async () => {
+      const kind = $('[data-m=kind]', row).value;
+      const input = $('[data-m=path]', row);
+      try {
+        const { path } = await api('POST', '/pick', { kind: ['iso', 'floppyimg'].includes(kind) ? 'image' : 'folder', start: dirname(input.value) });
+        if (path) input.value = path;
+      } catch (e) { fail(e); }
+    };
+  };
+  $$('.mount-row', mountsEl).forEach(wireMount);
+  $('#mAdd', box).onclick = () => {
+    const used = new Set($$('[data-m=drive]', mountsEl).map((s) => s.value));
+    const drive = 'DEFGHIJKLMNOPQRSTUVWXYZAB'.split('').find((d) => !used.has(d)) || 'E';
+    mountsEl.insertAdjacentHTML('beforeend', mountRow({ drive, kind: 'dir', path: '', label: '' }));
+    wireMount(mountsEl.lastElementChild);
+  };
+
   $('#eCancel', box).onclick = () => (isNew ? closeModal() : openDetail(g.id));
   $('#eSave', box).onclick = async () => {
-    const data = {};
+    const data = { opts: {} };
     const variant = currentVariant();
     Object.values(tabs).flat().forEach((f) => {
-      if (!f.key || (f.variants && !f.variants.includes(variant))) return;
+      if (!f.key || f.type === 'mounts') return;
+      const isOpt = f.key.startsWith('opt:');
+      if (f.variants && !f.variants.includes(variant)) {
+        // Einstellungen anderer DOSBox-Varianten entfernen, sofern die aktuelle sie nicht auch hat
+        if (isOpt && !(f.key.slice(4) in data.opts)) data.opts[f.key.slice(4)] = '';
+        return;
+      }
       const el = $('#' + fieldId(f), box);
-      data[f.key] = f.type === 'check' ? el.checked : f.type === 'number' ? Number(el.value) : el.value;
+      const val = f.type === 'check' ? el.checked : f.type === 'number' ? Number(el.value) : el.value;
+      if (isOpt) data.opts[f.key.slice(4)] = val;
+      else data[f.key] = val;
     });
+    data.mounts = $$('.mount-row', mountsEl).map((row) => Object.fromEntries($$('[data-m]', row).map((el) => [el.dataset.m, el.value.trim()])));
     try {
       const saved = isNew ? await api('POST', '/games', data) : await api('PUT', `/games/${g.id}`, data);
       toast(isNew ? 'Spiel hinzugefügt' : 'Gespeichert', 'ok');
@@ -826,7 +967,15 @@ $('#grid').addEventListener('keydown', (e) => {
 });
 $('#search').addEventListener('input', (e) => { state.search = e.target.value; render(); });
 $('#genre').addEventListener('change', (e) => { state.genre = e.target.value; render(); });
-$('#sort').addEventListener('change', (e) => { state.sort = e.target.value; save('sort', state.sort); render(); });
+$('#sort').addEventListener('change', (e) => { state.sort = e.target.value; state.sortDesc = false; save('sort', state.sort); render(); });
+$$('[data-view]').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+function setView(v) {
+  state.view = v;
+  $$('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
+  $('.size-wrap').style.visibility = v === 'table' ? 'hidden' : '';
+  save('view', v);
+  render();
+}
 $('#chips').addEventListener('click', (e) => {
   const c = e.target.closest('.chip');
   if (!c) return;
@@ -847,7 +996,8 @@ document.addEventListener('keydown', (e) => {
 function save(k, v) { try { localStorage.setItem('dl_' + k, v); } catch { /* egal */ } }
 function restore(k) { try { return localStorage.getItem('dl_' + k); } catch { return null; } }
 (() => {
-  const size = restore('size'), sort = restore('sort');
+  const size = restore('size'), sort = restore('sort'), view = restore('view');
+  if (view === 'table') { state.view = 'table'; $$('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === 'table')); $('.size-wrap').style.visibility = 'hidden'; }
   if (size) { $('#size').value = size; document.documentElement.style.setProperty('--card', size + 'px'); }
   if (sort) { $('#sort').value = sort; state.sort = sort; }
 })();

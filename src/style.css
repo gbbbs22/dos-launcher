@@ -320,3 +320,37 @@ select option { background: var(--panel); color: var(--text); }
   content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%;
   background: var(--green); box-shadow: 0 0 0 2px var(--bg);
 }
+
+/* Laufwerksliste */
+.mounts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.mount-row { display: grid; grid-template-columns: 62px 190px 1fr 130px auto; gap: 8px; align-items: center; }
+.mount-row .select { padding: 7px 26px 7px 8px; }
+@media (max-width: 900px) { .mount-row { grid-template-columns: 62px 1fr auto; } .mount-row .path-row, .mount-row [data-m=label] { grid-column: 1 / -1; } }
+.tabs { overflow-x: auto; }
+
+/* Ansicht umschalten */
+.view-toggle { display: flex; gap: 4px; }
+.view-toggle .chip { padding: 4px 10px; font-size: 15px; line-height: 1.2; }
+
+/* Tabellenansicht */
+.table-wrap { }
+.gtable { width: 100%; border-collapse: collapse; font-size: 13px; }
+.gtable th {
+  position: sticky; top: 61px; z-index: 5; box-shadow: 0 1px 0 var(--line); background: var(--bg); text-align: left; padding: 8px 10px;
+  color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); white-space: nowrap; user-select: none;
+}
+.gtable th.sortable { cursor: pointer; }
+.gtable th.sortable:hover { color: var(--text); }
+.gtable td { padding: 6px 10px; border-bottom: 1px solid #1d212a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.gtable tbody tr { cursor: pointer; }
+.gtable tbody tr:hover td { background: var(--panel); }
+.gtable tbody tr:focus-visible td { background: var(--panel2); outline: none; }
+.gtable tr.running td { background: #4ade8010; }
+.gtable .c-fav { width: 28px; color: var(--accent); text-align: center; }
+.gtable .c-name { font-weight: 600; max-width: 380px; }
+.gtable .c-play { width: 44px; text-align: right; }
+.t-thumb { display: inline-block; width: 24px; height: 32px; margin-right: 10px; vertical-align: middle; border-radius: 3px; overflow: hidden; background: var(--panel2); }
+.t-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.play-mini { padding: 3px 9px; font-size: 12px; opacity: 0; }
+.gtable tr:hover .play-mini, .gtable tr:focus-visible .play-mini { opacity: 1; }
+.badge-run.inline { position: static; margin-left: 8px; font-size: 10px; padding: 1px 6px; }

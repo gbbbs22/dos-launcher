@@ -78,6 +78,23 @@ pub fn build_conf(g: &Game, mode: &str, variant: &str) -> String {
     l.extend(["[gus]".into(), format!("gus = {}", tf(g.gus)), String::new()]);
     l.extend(["[midi]".into(), format!("mpu401 = {}", g.mpu401), String::new()]);
 
+    // Weitere Einstellungen, nach Abschnitten gruppiert
+    let mut current = "";
+    for (key, value) in &g.opts {
+        let (section, name) = key.split_once('.').unwrap_or(("dosbox", key));
+        if section != current {
+            if !current.is_empty() {
+                l.push(String::new());
+            }
+            l.push(format!("[{section}]"));
+            current = section;
+        }
+        l.push(format!("{name} = {value}"));
+    }
+    if !current.is_empty() {
+        l.push(String::new());
+    }
+
     let extra = g.extra_conf.trim();
     if !extra.is_empty() {
         l.push("# --- Zusätzliche Einstellungen ---".into());
@@ -102,6 +119,17 @@ pub fn build_conf(g: &Game, mode: &str, variant: &str) -> String {
             l.push(format!("imgmount d \"{cd}\" -t iso"));
         }
     }
+    for m in &g.mounts {
+        let label = if m.label.is_empty() { String::new() } else { format!(" -label {}", m.label) };
+        let (d, p) = (&m.drive, &m.path);
+        l.push(match m.kind.as_str() {
+            "cdrom" => format!("mount {d} \"{p}\" -t cdrom{label}"),
+            "floppy" => format!("mount {d} \"{p}\" -t floppy{label}"),
+            "iso" => format!("imgmount {d} \"{p}\" -t iso"),
+            "floppyimg" => format!("imgmount {d} \"{p}\" -t floppy"),
+            _ => format!("mount {d} \"{p}\"{label}"),
+        });
+    }
     let lines = |s: &str| s.lines().filter(|x| !x.trim().is_empty()).map(String::from).collect::<Vec<_>>();
     l.extend(lines(&g.autoexec_before));
     l.push("c:".into());
@@ -119,8 +147,16 @@ pub fn build_conf(g: &Game, mode: &str, variant: &str) -> String {
         if !dir.is_empty() {
             l.push(format!("cd \\{dir}"));
         }
-        let call = if file.to_lowercase().ends_with(".bat") { "call " } else { "" };
-        l.push(format!("{call}{file}"));
+        let is_bat = file.to_lowercase().ends_with(".bat");
+        let prefix = if is_bat {
+            "call ".to_string()
+        } else if g.loadfix && mode == "play" {
+            format!("loadfix -{} ", g.loadfix_kb)
+        } else {
+            String::new()
+        };
+        let params = if mode == "play" && !g.exe_params.is_empty() { format!(" {}", g.exe_params) } else { String::new() };
+        l.push(format!("{prefix}{file}{params}"));
         if mode == "play" {
             l.extend(lines(&g.autoexec_after));
         }
@@ -172,6 +208,33 @@ mod tests {
         for key in ["output", "scaler", "frameskip", "fullresolution", "windowresolution", "fulldouble"] {
             assert!(!c.contains(&format!("{key} =")), "{key} sollte fehlen");
         }
+    }
+
+    #[test]
+    fn weitere_einstellungen_und_laufwerke() {
+        let g = game(serde_json::json!({
+            "opts": {"sblaster.irq": "5", "sblaster.dma": "1", "joystick.joysticktype": "none", "dos.keyboardlayout": "gr", "ipx.ipx": "true"},
+            "mounts": [{"drive": "d", "kind": "iso", "path": "C:\\CD\\game.iso"}, {"drive": "A", "kind": "floppy", "path": "C:\\DISK", "label": "DISK1"}],
+            "exe_params": "-nosound", "loadfix": true, "loadfix_kb": 32}));
+        let c = build_conf(&g, "play", "classic");
+        for line in ["[sblaster]\ndma = 1\nirq = 5", "[joystick]\njoysticktype = none", "[dos]\nkeyboardlayout = gr",
+                     "imgmount D \"C:\\CD\\game.iso\" -t iso", "mount A \"C:\\DISK\" -t floppy -label DISK1",
+                     "loadfix -32 GAME.EXE -nosound", "[ipx]\nipx = true"] {
+            assert!(c.contains(line), "fehlt: {line}\n{c}");
+        }
+    }
+
+    #[test]
+    fn ungueltige_einstellungen() {
+        let mut g = Game { name: "X".into(), ..Default::default() };
+        for bad in [serde_json::json!({"opts": {"autoexec.x": "1"}}), serde_json::json!({"opts": {"sb laster.irq": "5"}}),
+                    serde_json::json!({"mounts": [{"drive": "C", "path": "x"}]})] {
+            assert!(apply_patch(&mut g, bad.as_object().unwrap()).is_err(), "{bad}");
+        }
+        // Zeilenumbrüche in Werten werden entfernt, nichts kann eingeschleust werden
+        let mut g = Game { name: "X".into(), ..Default::default() };
+        apply_patch(&mut g, serde_json::json!({"opts": {"dos.xms": "true\n[autoexec]\ndel"}}).as_object().unwrap()).unwrap();
+        assert!(!build_conf(&g, "play", "classic").contains("\n[autoexec]\ndel"));
     }
 
     #[test]

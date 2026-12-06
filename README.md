@@ -3,13 +3,17 @@
 Ein modernes Frontend für **DOSBox Staging, DOSBox-X und DOSBox** – inspiriert von DBGL.
 Verwalte deine DOS-Spiele in einer Cover-Galerie, stelle jedes Spiel einzeln ein und starte es mit einem Klick.
 
-![Version](https://img.shields.io/badge/version-0.3.2-f5b83d) ![Windows](https://img.shields.io/badge/Windows-10%2F11-blue)
+![Version](https://img.shields.io/badge/version-0.4.0-f5b83d) ![Windows](https://img.shields.io/badge/Windows-10%2F11-blue)
 
 ## Funktionen
 
 - **Cover-Galerie** mit Suche, Filtern (Favoriten, zuletzt gespielt, nie gespielt, Genre) und Sortierung
 - **Mehrere DOSBox-Versionen** nebeneinander – Standard-Version plus Auswahl pro Spiel; die `.conf` wird passend zur Variante geschrieben
-- **Einstellungen pro Spiel**: Grafikkarte, CPU-Zyklen, Speicher, Soundkarte, Gravis Ultrasound, MIDI, CD-/Disketten-Images, Autoexec, freie `.conf`-Zeilen
+- **Tabellenansicht** mit sortierbaren Spalten als Alternative zur Cover-Galerie
+- **Einstellungen pro Spiel** in Reitern wie bei DBGL: Hardware, Anzeige (Ausgabe, Scaler/Shader, Auflösung),
+  Sound (Sound Blaster IRQ/DMA, OPL, Gravis, MIDI), Eingabe (Maus, Tastaturlayout, Joystick),
+  Laufwerke (beliebig viele Ordner, CD- und Disketten-Images), Netzwerk (IPX, serielle Ports), Autoexec,
+  Startparameter, loadfix und freie `.conf`-Zeilen – jeweils passend zur gewählten DOSBox-Variante
 - **Starten** als Spiel, Setup oder DOS-Eingabe; laufende Spiele beenden
 - **Spielzeit**, Anzahl der Starts, zuletzt gespielt
 - **Cover von MobyGames** per Klick und Hineinziehen, eigene Bilder per Drag & Drop
