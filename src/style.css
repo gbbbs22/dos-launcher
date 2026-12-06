@@ -360,3 +360,8 @@ details summary { cursor: pointer; margin-top: 8px; }
 .links a { color: var(--accent); text-decoration: none; }
 .links a:hover { text-decoration: underline; }
 code { font-family: var(--mono); font-size: 12px; background: var(--panel2); padding: 1px 5px; border-radius: 4px; }
+
+/* Auswahlliste mit „Eigener Wert …“ */
+.combo { display: flex; gap: 6px; }
+.combo select { flex: 1; min-width: 0; }
+.combo .input { flex: 1; min-width: 0; }

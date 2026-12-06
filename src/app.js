@@ -376,7 +376,9 @@ const MPU = [['intelligent', 'Intelligent (Standard)'], ['uart', 'UART'], ['none
 const TRI = [['', 'Standard'], ['true', 'An'], ['false', 'Aus']];
 const opts = (...vals) => [['', 'Standard'], ...vals.map((v) => (Array.isArray(v) ? v : [String(v), String(v)]))];
 const CL = ['classic', 'x'], ST = ['staging'];
-const KEYBOARDS = ['auto', 'gr', 'us', 'uk', 'fr', 'sg', 'sf', 'it', 'sp', 'nl', 'dk', 'sv', 'no', 'su', 'po', 'cz', 'hu'];
+const RESOLUTIONS_FULL = ['original', 'desktop', '0x0', '320x200', '640x480', '800x600', '1024x768', '1280x768', '1280x960', '1280x1024', '1600x1200', '1920x1080'];
+const RESOLUTIONS_WIN = ['original', 'desktop', '320x200', '640x480', '800x600', '1024x768', '1280x768', '1280x960', '1280x1024', '1600x1200'];
+const KEYBOARDS = ['auto', 'none', 'gr', 'gr129', 'gr453', 'de129', 'de453', 'us', 'us103', 'uk', 'uk166', 'fr', 'fr120', 'sg', 'sg150', 'sf', 'sf150', 'it', 'it141', 'sp', 'sp172', 'nl', 'nl143', 'dk', 'dk159', 'sv', 'sv153', 'no', 'no155', 'su', 'su153', 'po', 'po163', 'pl214', 'cz243', 'hu208', 'ru441'];
 
 function editorFields() {
   const inst = state.settings?.installs || [];
@@ -405,7 +407,7 @@ function editorFields() {
       { key: 'machine', label: 'Grafikkarte', type: 'select', options: MACHINES },
       { section: 'CPU & Speicher' },
       { key: 'core', label: 'CPU-Kern', type: 'select', options: CORES },
-      { key: 'cycles', label: 'CPU-Zyklen (Geschwindigkeit)', type: 'combo', options: ['auto', 'max', '3000', '8000', '20000', '50000'], hint: 'auto, max oder eine Zahl. Läuft ein Spiel zu schnell → kleinere Zahl.' },
+      { key: 'cycles', label: 'CPU-Zyklen (Geschwindigkeit)', type: 'combo', options: ['auto', 'max', '350', '500', '750', '1000', '2000', '3000', '4000', '5000', '7500', '10000', '12500', '15000', '17500', '20000', '25000', '30000', '32500', '35000', '40000', '45000', '50000', '55000', '60000'], hint: 'Läuft ein Spiel zu schnell → kleinere Zahl. Eigene Werte über „Eigener Wert …“.' },
       { key: 'memsize', label: 'Arbeitsspeicher (MB)', type: 'number', min: 1, max: 256 },
       { section: 'DOS-Speicher' },
       { key: 'opt:dos.xms', label: 'XMS', type: 'select', options: TRI },
@@ -428,9 +430,9 @@ function editorFields() {
       { key: 'shader', label: 'Shader', type: 'combo', options: ['crt-auto', 'crt-auto-machine', 'crt-auto-arcade', 'sharp', 'bilinear', 'nearest'], variants: ST, hint: 'crt-auto = Röhrenmonitor-Look (Standard), sharp = scharfe Pixel. Leer = Standard.' },
       { key: 'integer_scaling', label: 'Integer-Skalierung', type: 'select', options: [['', 'Standard'], ['auto', 'Automatisch'], ['vertical', 'Vertikal'], ['horizontal', 'Horizontal'], ['off', 'Aus']], variants: ST },
       { section: 'Auflösung' },
-      { key: 'fullresolution', label: 'Vollbild-Auflösung', type: 'combo', options: ['original', 'desktop', '640x480', '800x600', '1024x768', '1280x960', '1280x1024', '1600x1200', '1920x1080'], hint: 'Leer = Standard. Eigene Werte als BreitexHöhe, z. B. 1440x1080.' },
-      { key: 'windowresolution', label: 'Fenstergröße', type: 'combo', options: ['original', '640x480', '800x600', '1024x768', '1280x960', '1600x1200'], variants: CL, hint: 'Wirkt nur, wenn die Ausgabe nicht „surface“ ist.' },
-      { key: 'windowresolution', label: 'Fenstergröße', type: 'combo', options: ['default', 'small', 'medium', 'large', '1280x960', '1600x1200'], variants: ST, hint: 'small/medium/large = relativ zur Bildschirmgröße.' },
+      { key: 'fullresolution', label: 'Vollbild-Auflösung', type: 'combo', options: RESOLUTIONS_FULL, hint: '0x0 oder desktop = Auflösung des Bildschirms. Eigene Werte als BreitexHöhe, z. B. 1440x1080.' },
+      { key: 'windowresolution', label: 'Fenster-Auflösung', type: 'combo', options: RESOLUTIONS_WIN, variants: CL, hint: 'Wirkt nur, wenn die Ausgabe nicht „surface“ ist.' },
+      { key: 'windowresolution', label: 'Fenster-Auflösung', type: 'combo', options: ['default', 'small', 'medium', 'large', ...RESOLUTIONS_WIN.slice(2)], variants: ST, hint: 'small/medium/large = relativ zur Bildschirmgröße.' },
     ],
     'Sound': [
       { section: 'Sound Blaster' },
@@ -529,8 +531,16 @@ function fieldInner(f, g) {
       return `<div class="${cls}"><label for="${id}">${esc(f.label)}</label><textarea id="${id}"${f.prose ? ' class="prose"' : ''} spellcheck="false">${esc(v)}</textarea>${hint}</div>`;
     case 'path':
       return `<div class="${cls}"><label for="${id}">${esc(f.label)}</label><div class="path-row"><input class="input" id="${id}" value="${esc(v)}" spellcheck="false"><button class="btn" type="button" data-pick="${f.key}" data-kind="${f.pick}">…</button></div>${hint}</div>`;
-    case 'combo':
-      return `<div class="${cls}"><label for="${id}">${esc(f.label)}</label><input class="input" id="${id}" list="${id}_l" value="${esc(v)}"><datalist id="${id}_l">${f.options.map((o) => `<option value="${esc(o)}">`).join('')}</datalist>${hint}</div>`;
+    case 'combo': {
+      // Auswahlliste wie in DBGL – plus „Eigener Wert …“ für alles, was nicht in der Liste steht
+      const val = String(v);
+      const known = val === '' || f.options.includes(val);
+      const opt = (o, lab = o) => `<option value="${esc(o)}"${o === val ? ' selected' : ''}>${esc(lab)}</option>`;
+      return `<div class="${cls}"><label for="${id}">${esc(f.label)}</label>
+        <div class="combo"><select id="${id}" data-combo>${opt('', 'Standard')}${f.options.map((o) => opt(o)).join('')}
+          <option value="__custom"${known ? '' : ' selected'}>Eigener Wert …</option></select>
+          <input class="input${known ? ' hidden' : ''}" id="${id}_custom" value="${known ? '' : esc(val)}" placeholder="Wert eingeben" spellcheck="false"></div>${hint}</div>`;
+    }
     case 'number':
       return `<div class="${cls}"><label for="${id}">${esc(f.label)}</label><input class="input" type="number" id="${id}" value="${esc(v)}" min="${f.min}" max="${f.max}">${hint}</div>`;
     case 'mounts':
@@ -575,6 +585,11 @@ function openEditor(game) {
     $$('[data-variants]', box).forEach((el) => (el.style.display = el.dataset.variants.split(' ').includes(v) ? '' : 'none'));
   };
   $('#f_dosbox', box).addEventListener('change', applyVariant);
+  $$('[data-combo]', box).forEach((sel) => sel.addEventListener('change', () => {
+    const inp = $('#' + sel.id + '_custom', box);
+    inp.classList.toggle('hidden', sel.value !== '__custom');
+    if (sel.value === '__custom') inp.focus();
+  }));
   applyVariant();
 
   $$('[data-pick]', box).forEach((b) => (b.onclick = async () => {
@@ -632,7 +647,8 @@ function openEditor(game) {
         return;
       }
       const el = $('#' + fieldId(f), box);
-      const val = f.type === 'check' ? el.checked : f.type === 'number' ? Number(el.value) : el.value;
+      let val = f.type === 'check' ? el.checked : f.type === 'number' ? Number(el.value) : el.value;
+      if (f.type === 'combo' && val === '__custom') val = $('#' + fieldId(f) + '_custom', box).value.trim();
       if (isOpt) data.opts[f.key.slice(4)] = val;
       else data[f.key] = val;
     });
