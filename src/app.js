@@ -168,8 +168,10 @@ function render() {
     grid.innerHTML = '';
     empty.innerHTML = `<h2>C:\\&gt; DIR<br>Keine Spiele gefunden</h2>
       <p>Füge dein erstes DOS-Spiel hinzu oder lass einen Ordner mit Spielen durchsuchen.</p>
-      <button class="btn primary" onclick="openEditor()">+ Spiel hinzufügen</button>
-      <button class="btn" onclick="openScan()">Ordner scannen</button>`;
+      <button class="btn primary" id="emptyAdd">+ Spiel hinzufügen</button>
+      <button class="btn" id="emptyScan">Ordner scannen</button>`;
+    $('#emptyAdd').onclick = () => openEditor();
+    $('#emptyScan').onclick = openScan;
     empty.classList.remove('hidden');
     return;
   }
