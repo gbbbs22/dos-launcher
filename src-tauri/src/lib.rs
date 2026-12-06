@@ -19,6 +19,7 @@ use store::{find, now, now_ms, Store};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
 
 #[derive(Clone)]
 struct AppState {
@@ -312,6 +313,43 @@ async fn scrape_details(state: State<'_, AppState>, source: String, gameref: Str
 }
 
 // ---------------------------------------------------------------------------
+// Updates (über GitHub-Releases, signiert)
+// ---------------------------------------------------------------------------
+#[tauri::command]
+fn app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// Liefert die neue Version, wenn ein Update bereitsteht – sonst null.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Res<Option<Value>> {
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| format!("Update-Prüfung fehlgeschlagen: {e}"))?;
+    Ok(update.map(|u| json!({ "version": u.version, "notes": u.body.unwrap_or_default() })))
+}
+
+/// Lädt das Update, installiert es und startet das Programm neu.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Res<()> {
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| format!("Update-Prüfung fehlgeschlagen: {e}"))?
+        .ok_or("Kein Update verfügbar.")?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| format!("Update fehlgeschlagen: {e}"))?;
+    app.restart();
+}
+
+// ---------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------
 /// Datenordner: neben der .exe, wenn dort eine Datei „portable.txt“ liegt – sonst im Benutzerprofil.
@@ -330,6 +368,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // Cover-Bilder aus dem Datenordner: cover://localhost/<datei> (Windows: http://cover.localhost/<datei>)
         .register_uri_scheme_protocol("cover", move |ctx, req| {
             let name = req.uri().path().trim_start_matches('/').to_string();
@@ -368,7 +407,8 @@ pub fn run() {
             launch_game, stop_game, open_game_folder, open_data_dir, open_url,
             set_cover, remove_cover,
             get_settings, save_settings, detect_installs, get_status,
-            pick, scan_folder, scrape_search, scrape_details
+            pick, scan_folder, scrape_search, scrape_details,
+            app_version, check_update, install_update
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten des DOS-Launchers");

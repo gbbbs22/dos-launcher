@@ -306,3 +306,6 @@ select option { background: var(--panel); color: var(--text); }
 .detail .cover img { height: auto; max-height: 70vh; }
 .detail .cover .cover-bg { display: none; }
 .detail .cover .ph { aspect-ratio: 3 / 4; }
+
+.banner.update { display: flex; align-items: center; gap: 10px; border-color: #4ade8066; background: #4ade8012; color: var(--text); }
+.banner.update .spacer { flex: 1; }

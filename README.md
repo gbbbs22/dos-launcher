@@ -3,7 +3,7 @@
 Ein modernes Frontend für **DOSBox Staging, DOSBox-X und DOSBox** – inspiriert von DBGL.
 Verwalte deine DOS-Spiele in einer Cover-Galerie, stelle jedes Spiel einzeln ein und starte es mit einem Klick.
 
-![Version](https://img.shields.io/badge/version-0.2.0-f5b83d) ![Windows](https://img.shields.io/badge/Windows-10%2F11-blue)
+![Version](https://img.shields.io/badge/version-0.3.0-f5b83d) ![Windows](https://img.shields.io/badge/Windows-10%2F11-blue)
 
 ## Funktionen
 
@@ -63,11 +63,18 @@ npm run dev      # startet das Programm im Entwicklungsmodus
 npm run build    # erzeugt den Installer in src-tauri/target/release/bundle/
 ```
 
-### Automatischer Build über GitHub
+### Automatischer Build und Updates über GitHub
 
-Bei jedem Push auf `main` baut GitHub den Windows-Installer (Reiter **Actions** → Lauf → **Artifacts**).
-Für eine Veröffentlichung einen Tag setzen, z. B. `v0.2.0` – dann entsteht unter **Releases** ein Entwurf,
-den man nur noch veröffentlichen muss.
+Bei jedem Push auf `main` baut GitHub eine Testversion (Reiter **Actions** → Lauf → **Artifacts**).
+
+**Neue Version veröffentlichen:**
+1. Versionsnummer in `package.json`, `src-tauri/Cargo.toml` und `src-tauri/tauri.conf.json` erhöhen
+2. Tag setzen und hochladen, z. B. `git tag v0.4.0 && git push origin v0.4.0`
+3. GitHub baut und veröffentlicht das Release; installierte Programme bieten beim Start das Update an.
+
+Updates sind signiert. Dafür braucht das Projekt die Secrets `TAURI_SIGNING_PRIVATE_KEY` und
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (Settings → Secrets and variables → Actions).
+**Den privaten Schlüssel sicher aufbewahren** – ohne ihn können keine Updates mehr an bestehende Installationen ausgeliefert werden.
 
 ## Lizenz
 

@@ -677,6 +677,10 @@ function openSettings() {
         </div>
       </div>
       <div class="box">
+        <h3>Programm</h3>
+        <div class="path-row" style="align-items:center"><span class="help" style="flex:1">Version <b id="sVer">…</b></span><button class="btn" id="sUpd">Nach Updates suchen</button></div>
+      </div>
+      <div class="box">
         <h3>Datenordner</h3>
         <p class="help">Hier liegen deine Spieleliste, Cover und Einstellungen. Zum Sichern einfach diesen Ordner kopieren.</p>
         <div class="path-row"><input class="input" value="${esc(s.data_dir || '')}" readonly><button class="btn" id="sData">Öffnen</button></div>
@@ -684,6 +688,8 @@ function openSettings() {
     </div>
     <div class="m-foot"><button class="btn left" data-close>Abbrechen</button><button class="btn primary" id="sSave">Speichern</button></div>`, 'narrow');
   $('#sData', box).onclick = () => invoke('open_data_dir').catch((e) => toast(String(e), 'error'));
+  invoke('app_version').then((v) => ($('#sVer', box).textContent = v)).catch(() => {});
+  $('#sUpd', box).onclick = () => checkUpdate(true);
 
   const renderInst = () => {
     const el = $('#inst', box);
@@ -805,7 +811,32 @@ function restore(k) { try { return localStorage.getItem('dl_' + k); } catch { re
   if (sort) { $('#sort').value = sort; state.sort = sort; }
 })();
 
+/* ---------------------------------------------------------------- Updates */
+async function checkUpdate(manual = false) {
+  try {
+    const u = await invoke('check_update');
+    const b = $('#updateBanner');
+    if (!u) {
+      b.classList.add('hidden');
+      if (manual) toast('Du hast die neueste Version.', 'ok');
+      return;
+    }
+    b.innerHTML = `<b>Update verfügbar:</b> Version ${esc(u.version)}${u.notes ? ` – <span class="help">${esc(u.notes.split('\n')[0])}</span>` : ''}
+      <span class="spacer"></span><button class="btn primary" id="uInstall">Jetzt installieren</button><button class="btn ghost" id="uLater">Später</button>`;
+    b.classList.remove('hidden');
+    $('#uLater').onclick = () => b.classList.add('hidden');
+    $('#uInstall').onclick = async () => {
+      const btn = $('#uInstall');
+      btn.disabled = true; btn.textContent = 'Wird geladen …';
+      try { await invoke('install_update'); } catch (e) { toast(String(e), 'error'); btn.disabled = false; btn.textContent = 'Jetzt installieren'; }
+    };
+  } catch (e) {
+    if (manual) toast(String(e), 'error');
+  }
+}
+
 loadAll().catch(fail);
+setTimeout(() => checkUpdate(false), 3000);
 // Das Programm meldet sich, wenn ein Spiel startet oder endet; zur Sicherheit zusätzlich alle 5 s nachsehen.
 window.__TAURI__.event.listen('status-changed', () => poll());
 setInterval(poll, 5000);
