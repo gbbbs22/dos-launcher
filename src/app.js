@@ -120,7 +120,7 @@ async function poll() {
     const changed = st.running.join() !== state.status.running.join();
     state.status = st;
     renderBanner();
-    if (changed) await reloadGames();
+    if (changed) { await reloadGames(); if (couch.on) renderCouch(); }
   } catch { /* Server evtl. beendet */ }
 }
 
@@ -1059,6 +1059,11 @@ function openSettings() {
         </div>
       </div>
       <div class="box">
+        <h3>🎮 Couch-Modus</h3>
+        <label class="check"><input type="checkbox" id="sCouchStart" ${restore('couchStart') === '1' ? 'checked' : ''}> Beim Programmstart direkt im Couch-Modus öffnen</label>
+        <p class="help">Vollbild-Oberfläche für den Fernseher, bedienbar mit Gamepad (Xbox/PlayStation) oder Tastatur. Öffnen mit 🎮 oder F10, verlassen mit B bzw. Esc.</p>
+      </div>
+      <div class="box">
         <h3>⏳ Spielstand-Zeitmaschine</h3>
         <label class="check"><input type="checkbox" id="sSavesOn" ${s.saves_off ? '' : 'checked'}> Spielstände nach jedem Spielen automatisch sichern</label>
         <p class="help">Sicherungsordner – z. B. ein Ordner in OneDrive oder Dropbox, dann sind die Spielstände auch auf anderen PCs da. Leer = <code>${esc(s.saves_default || '')}</code></p>
@@ -1152,6 +1157,7 @@ function openSettings() {
         moby_api_key: $('#sMoby', box).value, igdb_client_id: $('#sIgdbId', box).value, igdb_client_secret: $('#sIgdbSec', box).value,
       });
       state.status = await api('GET', '/status');
+      save('couchStart', $('#sCouchStart', box).checked ? '1' : '0');
       renderBanner();
       toast('Einstellungen gespeichert', 'ok');
       closeModal();
@@ -1311,6 +1317,114 @@ async function openSaves(id) {
     try { const sn = await invoke('save_now', { id }); toast(sn ? `${sn.files.length} geänderte Datei(en) gesichert` : 'Seit der letzten Sicherung hat sich nichts geändert', sn ? 'ok' : 'info'); load(); } catch (e) { toast(String(e), 'error'); }
   };
   load();
+}
+
+/* ---------------------------------------------------------------- Couch-Modus */
+// Vollbild-Oberfläche für Fernseher: Karussell, Reiter, Steuerung mit Gamepad oder Tastatur.
+const couch = { on: false, tab: 0, idx: 0, raf: 0, prev: {}, repeatAt: {}, wasFull: false };
+function couchTabs() {
+  const recent = [...state.games].filter((g) => g.last_played).sort((a, b) => b.last_played - a.last_played);
+  const byName = [...state.games].sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
+  const tabs = [];
+  if (recent.length) tabs.push({ name: 'Zuletzt gespielt', games: recent.slice(0, 30) });
+  if (state.games.some((g) => g.favorite)) tabs.push({ name: '★ Favoriten', games: byName.filter((g) => g.favorite) });
+  tabs.push({ name: 'Alle Spiele', games: byName });
+  (state.settings?.filters || []).forEach((f) => {
+    const saved = { ...state };
+    Object.assign(state, { search: f.search || '', filter: f.filter || 'all', genre: f.genre || '', cfield: f.field || '', cvalue: f.value || '' });
+    const games = visibleGames();
+    Object.assign(state, { search: saved.search, filter: saved.filter, genre: saved.genre, cfield: saved.cfield, cvalue: saved.cvalue });
+    if (games.length) tabs.push({ name: f.name, games });
+  });
+  return tabs;
+}
+async function setFullscreen(on) {
+  try { await window.__TAURI__.window.getCurrentWindow().setFullscreen(on); } catch { /* egal */ }
+}
+async function enterCouch() {
+  if (couch.on) return;
+  if (!state.games.length) return toast('Füge zuerst Spiele hinzu.', 'info');
+  couch.on = true; couch.tab = 0; couch.idx = 0;
+  try { couch.wasFull = await window.__TAURI__.window.getCurrentWindow().isFullscreen(); } catch { couch.wasFull = false; }
+  closeModal();
+  $('#couch').classList.remove('hidden');
+  document.body.classList.add('in-couch');
+  setFullscreen(true);
+  renderCouch();
+  couchLoop();
+}
+function exitCouch() {
+  couch.on = false;
+  cancelAnimationFrame(couch.raf);
+  $('#couch').classList.add('hidden');
+  document.body.classList.remove('in-couch');
+  if (!couch.wasFull) setFullscreen(false);
+  render();
+}
+function renderCouch() {
+  const tabs = couchTabs();
+  couch.tab = Math.min(couch.tab, tabs.length - 1);
+  const list = tabs[couch.tab].games;
+  couch.idx = Math.max(0, Math.min(couch.idx, list.length - 1));
+  const g = list[couch.idx];
+  const run = g && isRunning(g.id);
+  const el = $('#couch');
+  el.innerHTML = `
+    <div class="c-bg"${g && g.cover ? ` style="background-image:url('${coverUrl(g.cover)}')"` : ''}></div>
+    <div class="c-top"><div class="brand"><span class="brand-prompt">C:\\&gt;</span>DOS&#8209;LAUNCHER</div>
+      <div class="c-tabs">${tabs.map((t, i) => `<span class="c-tab${i === couch.tab ? ' on' : ''}" data-ct="${i}">${esc(t.name)}</span>`).join('')}</div>
+      <div class="c-hint">LB/RB · Q/E Reiter</div></div>
+    <div class="c-info">${g ? `
+      <h1>${esc(g.name)}</h1>
+      <div class="c-meta">${esc([g.year, g.genre, g.developer].filter(Boolean).join(' · '))}</div>
+      <div class="c-meta">${g.playtime ? '⏱ ' + fmtTime(g.playtime) + ' gespielt' : 'noch nicht gespielt'}${g.last_played ? ' · zuletzt ' + fmtDate(g.last_played) : ''}${run ? ' · <b class="ok">● läuft</b>' : ''}</div>
+      ${g.description ? `<p class="c-desc">${esc(g.description.slice(0, 260))}${g.description.length > 260 ? ' …' : ''}</p>` : ''}` : ''}</div>
+    <div class="c-row" id="cRow">${list.map((x, i) => `<div class="c-card${i === couch.idx ? ' on' : ''}" data-ci="${i}"><div class="cover">${coverHTML(x, true)}</div>${x.favorite ? '<span class="badge-fav">★</span>' : ''}</div>`).join('')}</div>
+    <div class="c-foot"><span><b class="pad a">A</b> Spielen</span><span><b class="pad x">X</b> Favorit</span>${g && g.setup_exe ? '<span><b class="pad y">Y</b> Setup</span>' : ''}<span><b class="pad b">B</b> Verlassen</span>
+      <span class="c-keys">Tastatur: ← → · Enter · F · S · Esc</span></div>`;
+  const on = $('.c-card.on', el);
+  if (on) on.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+  $$('[data-ci]', el).forEach((c) => (c.onclick = () => { if (+c.dataset.ci === couch.idx) couchAction('a'); else { couch.idx = +c.dataset.ci; renderCouch(); } }));
+  $$('[data-ct]', el).forEach((t) => (t.onclick = () => { couch.tab = +t.dataset.ct; couch.idx = 0; renderCouch(); }));
+}
+function couchAction(a) {
+  const tabs = couchTabs();
+  const list = tabs[couch.tab].games;
+  const g = list[couch.idx];
+  if (a === 'left') couch.idx = Math.max(0, couch.idx - 1);
+  else if (a === 'right') couch.idx = Math.min(list.length - 1, couch.idx + 1);
+  else if (a === 'up' || a === 'lb') { couch.tab = (couch.tab - 1 + tabs.length) % tabs.length; couch.idx = 0; }
+  else if (a === 'down' || a === 'rb') { couch.tab = (couch.tab + 1) % tabs.length; couch.idx = 0; }
+  else if (a === 'b') return exitCouch();
+  else if (a === 'a' && g) { if (!isRunning(g.id)) launch(g.id, 'play'); }
+  else if (a === 'y' && g?.setup_exe) { if (!isRunning(g.id)) launch(g.id, 'setup'); }
+  else if (a === 'x' && g) { api('PUT', `/games/${g.id}`, { favorite: !g.favorite }).then(reloadGames).then(renderCouch).catch(fail); return; }
+  renderCouch();
+}
+// Gamepad abfragen (Standard-Belegung: 0 A, 1 B, 2 X, 3 Y, 4 LB, 5 RB, 12–15 Steuerkreuz)
+function couchLoop() {
+  if (!couch.on) return;
+  const now = performance.now();
+  // Nicht reagieren, solange ein Spiel läuft oder das Fenster nicht im Vordergrund ist
+  const active = document.hasFocus() && !state.status.running.length;
+  for (const pad of navigator.getGamepads ? navigator.getGamepads() : []) {
+    if (!pad || !active) continue;
+    const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
+    const pressed = {
+      a: pad.buttons[0]?.pressed, b: pad.buttons[1]?.pressed, x: pad.buttons[2]?.pressed, y: pad.buttons[3]?.pressed,
+      lb: pad.buttons[4]?.pressed, rb: pad.buttons[5]?.pressed,
+      up: pad.buttons[12]?.pressed || ay < -0.6, down: pad.buttons[13]?.pressed || ay > 0.6,
+      left: pad.buttons[14]?.pressed || ax < -0.6, right: pad.buttons[15]?.pressed || ax > 0.6,
+    };
+    for (const [k, v] of Object.entries(pressed)) {
+      const id = pad.index + k;
+      const was = couch.prev[id];
+      if (v && !was) { couchAction(k); couch.repeatAt[id] = now + 420; }
+      else if (v && ['left', 'right'].includes(k) && now > (couch.repeatAt[id] || 0)) { couchAction(k); couch.repeatAt[id] = now + 110; }
+      couch.prev[id] = v;
+    }
+  }
+  couch.raf = requestAnimationFrame(couchLoop);
 }
 
 /* ---------------------------------------------------------------- Auswahl & Mehrfachbearbeitung */
@@ -1585,8 +1699,15 @@ $('#size').addEventListener('input', (e) => { document.documentElement.style.set
 $('#btnAdd').onclick = () => openEditor();
 $('#btnScan').onclick = openScan;
 $('#btnSettings').onclick = openSettings;
+$('#btnCouch').onclick = enterCouch;
 $('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'F10') { e.preventDefault(); couch.on ? exitCouch() : enterCouch(); return; }
+  if (couch.on) {
+    const map = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'a', ' ': 'a', Escape: 'b', Backspace: 'b', f: 'x', F: 'x', s: 'y', S: 'y', q: 'lb', Q: 'lb', e: 'rb', E: 'rb', PageUp: 'lb', PageDown: 'rb' };
+    if (map[e.key] && $('#modal').classList.contains('hidden')) { e.preventDefault(); couchAction(map[e.key]); }
+    return;
+  }
   if (e.key === 'Escape' && !$('#modal').classList.contains('hidden')) closeModal();
   else if (e.key === 'Escape' && state.selecting) setSelecting(false);
   if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') { e.preventDefault(); $('#search').focus(); }
