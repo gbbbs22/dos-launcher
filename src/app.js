@@ -87,9 +87,7 @@ function initials(name) {
 }
 function coverHTML(g, withName = false) {
   if (g.cover) {
-    const url = coverUrl(g.cover);
-    // Bild vollständig zeigen; die freien Ränder füllt eine unscharfe Kopie des Bildes
-    return `<div class="cover-bg" style="background-image:url('${url}')"></div><img src="${url}" alt="" loading="lazy">`;
+    return `<img src="${coverUrl(g.cover)}" alt="" loading="lazy">`;
   }
   return `<div class="ph" style="--h:${hue(g.name)}">${esc(initials(g.name))}${withName ? `<small>${esc(g.name)}</small>` : ''}</div>`;
 }

@@ -91,11 +91,10 @@ main { padding: 6px 22px 60px; }
   transition: transform .18s ease, box-shadow .18s ease;
 }
 .card:hover .cover, .card:focus-visible .cover { transform: translateY(-4px); box-shadow: 0 14px 30px rgba(0,0,0,.55), 0 0 0 2px var(--accent); }
-.cover img { position: relative; width: 100%; height: 100%; object-fit: contain; display: block; }
-.cover-bg {
-  position: absolute; inset: -20px; background-size: cover; background-position: center;
-  filter: blur(18px) brightness(.45) saturate(1.2);
-}
+.cover img { width: 100%; height: auto; display: block; }
+/* Mit Cover: Box in ihrer echten Form, ohne Füllränder – alle Boxen einer Reihe stehen unten bündig */
+.cover:has(img) { aspect-ratio: auto; background: transparent; }
+.grid { align-items: end; }
 .ph {
   width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; flex-direction: column;
   background:
@@ -303,8 +302,7 @@ select option { background: var(--panel); color: var(--text); }
 
 /* In der Spielansicht das Cover in voller Größe ohne Zuschnitt */
 .detail .cover { aspect-ratio: auto; background: transparent; }
-.detail .cover img { height: auto; max-height: 70vh; }
-.detail .cover .cover-bg { display: none; }
+.detail .cover img { max-height: 70vh; object-fit: contain; }
 .detail .cover .ph { aspect-ratio: 3 / 4; }
 
 .banner.update { display: flex; align-items: center; gap: 10px; border-color: #4ade8066; background: #4ade8012; color: var(--text); }
