@@ -11,10 +11,11 @@ pub const VARIANTS: [(&str, &str); 3] = [
     ("x", "DOSBox-X"),
     ("classic", "DOSBox (Original 0.74)"),
 ];
-pub const MACHINES: [&str; 9] = [
-    "svga_s3", "vgaonly", "svga_et4000", "svga_paradise", "ega", "cga", "tandy", "pcjr", "hercules",
+pub const MACHINES: [&str; 16] = [
+    "svga_s3", "vgaonly", "vga", "svga_et4000", "svga_et3000", "svga_paradise", "vesa_nolfb", "vesa_oldvbe",
+    "ega", "mcga", "cga", "cga_mono", "tandy", "pcjr", "hercules", "mda",
 ];
-pub const CORES: [&str; 4] = ["auto", "dynamic", "normal", "simple"];
+pub const CORES: [&str; 5] = ["auto", "dynamic", "normal", "simple", "full"];
 pub const SBTYPES: [&str; 7] = ["sb16", "sbpro2", "sbpro1", "sb2", "sb1", "gb", "none"];
 pub const MPU: [&str; 3] = ["intelligent", "uart", "none"];
 
@@ -71,6 +72,12 @@ pub struct Game {
     pub mounts: Vec<Mount>,
     /// Weitere DOSBox-Einstellungen als „abschnitt.einstellung“ → Wert (leer = DOSBox-Standard)
     pub opts: BTreeMap<String, String>,
+    /// Weblinks (z. B. MobyGames-Seite)
+    pub links: Vec<Link>,
+    /// Eigene Felder: Bezeichnung → Wert
+    pub custom: BTreeMap<String, String>,
+    /// Ordner mit Screenshots/Scans (z. B. aus DBGL)
+    pub captures: String,
     // Statistik
     pub cover: String,
     pub playtime: i64,
@@ -123,6 +130,9 @@ impl Default for Game {
             loadfix_kb: 64,
             mounts: Vec::new(),
             opts: BTreeMap::new(),
+            links: Vec::new(),
+            custom: BTreeMap::new(),
+            captures: String::new(),
             cover: String::new(),
             playtime: 0,
             play_count: 0,
@@ -141,6 +151,13 @@ pub struct Mount {
     pub kind: String,
     pub path: String,
     pub label: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Link {
+    pub title: String,
+    pub url: String,
 }
 
 pub const MOUNT_KINDS: [&str; 5] = ["dir", "cdrom", "floppy", "iso", "floppyimg"];
@@ -225,6 +242,33 @@ pub fn apply_patch(g: &mut Game, patch: &Map<String, Value>) -> Result<(), Strin
                 g.opts.remove(k);
             } else {
                 g.opts.insert(k.clone(), v);
+            }
+        }
+    }
+    if let Some(v) = patch.get("captures") {
+        g.captures = single_line(&val_str(v));
+    }
+    if let Some(Value::Array(list)) = patch.get("links") {
+        g.links = list
+            .iter()
+            .filter_map(|l| {
+                let o = l.as_object()?;
+                let get = |k: &str| o.get(k).map(val_str).map(|s| single_line(&s)).unwrap_or_default();
+                Some(Link { title: get("title"), url: get("url") })
+            })
+            .filter(|l| l.url.starts_with("http://") || l.url.starts_with("https://"))
+            .collect();
+    }
+    if let Some(Value::Object(o)) = patch.get("custom") {
+        for (k, v) in o {
+            let (k, v) = (single_line(k), single_line(&val_str(v)));
+            if k.is_empty() {
+                continue;
+            }
+            if v.is_empty() {
+                g.custom.remove(&k);
+            } else {
+                g.custom.insert(k, v);
             }
         }
     }

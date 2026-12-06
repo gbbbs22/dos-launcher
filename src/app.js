@@ -175,9 +175,11 @@ function render() {
     empty.innerHTML = `<h2>C:\\&gt; DIR<br>Keine Spiele gefunden</h2>
       <p>Füge dein erstes DOS-Spiel hinzu oder lass einen Ordner mit Spielen durchsuchen.</p>
       <button class="btn primary" id="emptyAdd">+ Spiel hinzufügen</button>
-      <button class="btn" id="emptyScan">Ordner scannen</button>`;
+      <button class="btn" id="emptyScan">Ordner scannen</button>
+      <button class="btn" id="emptyDbgl">Aus DBGL importieren</button>`;
     $('#emptyAdd').onclick = () => openEditor();
     $('#emptyScan').onclick = openScan;
+    $('#emptyDbgl').onclick = openDbglImport;
     empty.classList.remove('hidden');
     return;
   }
@@ -201,7 +203,7 @@ function render() {
       </div>
       <div class="meta"><div class="title" title="${esc(g.name)}">${esc(g.name)}</div>
         <div class="sub">${esc(sub) || '&nbsp;'}</div>
-        <div class="sub">${g.playtime ? '⏱ ' + fmtTime(g.playtime) : 'noch nicht gespielt'}</div></div>
+        <div class="sub">${g.playtime ? '⏱ ' + fmtTime(g.playtime) : g.play_count ? `${g.play_count}× gestartet` : 'noch nicht gespielt'}</div></div>
     </div>`;
   }).join('');
 }
@@ -304,6 +306,8 @@ function openDetail(id) {
           <dt>Ordner (C:)</dt><dd>${esc(g.folder) || '—'}</dd>
           <dt>Start-Datei</dt><dd>${esc(g.exe) || '—'}</dd>
           ${g.cd_image ? `<dt>CD/Image</dt><dd>${esc(g.cd_image)}</dd>` : ''}
+          ${Object.entries(g.custom || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd style="font-family:var(--sans);font-size:13px">${esc(v)}</dd>`).join('')}
+          ${(g.links || []).length ? `<dt>Links</dt><dd class="links">${g.links.map((l, i) => `<a href="#" data-link="${i}">${esc(l.title || l.url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0])}</a>`).join(' · ')}</dd>` : ''}
           ${g.notes ? `<dt>Notizen</dt><dd style="font-family:var(--sans);font-size:13px;white-space:pre-wrap">${esc(g.notes)}</dd>` : ''}
         </dl>
       </div>
@@ -327,6 +331,7 @@ function openDetail(id) {
     try { await api('PUT', `/games/${id}`, { favorite: !g.favorite }); await reloadGames(); } catch (e) { fail(e); }
   };
   $('#dScrape', box).onclick = () => openScraper(id);
+  $$('[data-link]', box).forEach((a) => (a.onclick = (e) => { e.preventDefault(); openExternal(g.links[+a.dataset.link].url); }));
   makeDropTarget($('#dCover', box), id);
   $('#dNoCover', box)?.addEventListener('click', async () => {
     try { await api('DELETE', `/games/${id}/cover`); await reloadGames(); } catch (e) { fail(e); }
@@ -358,8 +363,8 @@ async function openConf(id) {
 }
 
 /* ---------------------------------------------------------------- Editor */
-const MACHINES = [['svga_s3', 'SVGA (S3) – Standard'], ['vgaonly', 'VGA'], ['svga_et4000', 'SVGA (Tseng ET4000)'], ['svga_paradise', 'SVGA (Paradise)'], ['ega', 'EGA'], ['cga', 'CGA'], ['tandy', 'Tandy'], ['pcjr', 'PCjr'], ['hercules', 'Hercules']];
-const CORES = [['auto', 'Automatisch'], ['dynamic', 'Dynamisch (schnell)'], ['normal', 'Normal (genau)'], ['simple', 'Einfach']];
+const MACHINES = [['svga_s3', 'SVGA (S3) – Standard'], ['vgaonly', 'VGA (nur VGA)'], ['vga', 'VGA'], ['svga_et4000', 'SVGA (Tseng ET4000)'], ['svga_et3000', 'SVGA (Tseng ET3000)'], ['svga_paradise', 'SVGA (Paradise)'], ['vesa_nolfb', 'VESA ohne LFB'], ['vesa_oldvbe', 'VESA (alte VBE)'], ['ega', 'EGA'], ['mcga', 'MCGA'], ['cga', 'CGA'], ['cga_mono', 'CGA (monochrom)'], ['tandy', 'Tandy'], ['pcjr', 'PCjr'], ['hercules', 'Hercules'], ['mda', 'MDA']];
+const CORES = [['auto', 'Automatisch'], ['dynamic', 'Dynamisch (schnell)'], ['normal', 'Normal (genau)'], ['simple', 'Einfach'], ['full', 'Vollständig (full)']];
 const SBTYPES = [['sb16', 'Sound Blaster 16'], ['sbpro2', 'Sound Blaster Pro 2'], ['sbpro1', 'Sound Blaster Pro'], ['sb2', 'Sound Blaster 2.0'], ['sb1', 'Sound Blaster 1.0'], ['gb', 'Game Blaster'], ['none', 'Keine']];
 const OUTPUTS_CLASSIC = [['', 'Standard'], ['surface', 'surface'], ['overlay', 'overlay'], ['opengl', 'opengl'], ['openglnb', 'openglnb'], ['ddraw', 'ddraw']];
 const OUTPUTS_X = [['', 'Standard'], ['surface', 'surface'], ['opengl', 'opengl'], ['openglnb', 'openglnb'], ['openglpp', 'openglpp'], ['direct3d', 'direct3d'], ['ttf', 'ttf (Textmodus)']];
@@ -859,6 +864,11 @@ function openSettings() {
         </div>
       </div>
       <div class="box">
+        <h3>Import aus DBGL</h3>
+        <p class="help">Übernimmt deine Spiele aus dem DOSBox Game Launcher – mit Einstellungen, Infos, Statistik und Covern.</p>
+        <button class="btn" id="sDbgl">DBGL-Sammlung importieren …</button>
+      </div>
+      <div class="box">
         <h3>Programm</h3>
         <div class="path-row" style="align-items:center"><span class="help" style="flex:1">Version <b id="sVer">…</b></span><button class="btn" id="sUpd">Nach Updates suchen</button></div>
       </div>
@@ -872,6 +882,7 @@ function openSettings() {
   $('#sData', box).onclick = () => invoke('open_data_dir').catch((e) => toast(String(e), 'error'));
   invoke('app_version').then((v) => ($('#sVer', box).textContent = v)).catch(() => {});
   $('#sUpd', box).onclick = () => checkUpdate(true);
+  $('#sDbgl', box).onclick = openDbglImport;
 
   const renderInst = () => {
     const el = $('#inst', box);
@@ -927,6 +938,52 @@ function openSettings() {
       toast('Einstellungen gespeichert', 'ok');
       closeModal();
     } catch (e) { fail(e); }
+  };
+}
+
+/* ---------------------------------------------------------------- Import aus DBGL */
+function openDbglImport() {
+  const box = modal(`
+    <div class="m-head"><h2>Import aus DBGL</h2><button class="x" data-close>×</button></div>
+    <div class="m-body">
+      <p class="help">Wähle den <b>DBGL-Hauptordner</b> – den Ordner mit <code>settings.conf</code> und den Unterordnern <code>db</code>, <code>profiles</code> und <code>captures</code>.
+      DBGL selbst wird dabei nicht verändert. Bitte DBGL vorher schließen.</p>
+      <div class="path-row"><input class="input" id="dbPath" placeholder="z. B. E:\\Games\\DOSBox Game Launcher" spellcheck="false"><button class="btn" id="dbPick">…</button></div>
+      <div id="dbOut" style="margin-top:16px"></div>
+    </div>
+    <div class="m-foot"><button class="btn left" data-close>Schließen</button><button class="btn" id="dbPrev">Prüfen</button><button class="btn primary" id="dbGo" disabled>Importieren</button></div>`, 'narrow');
+  const out = $('#dbOut', box), go = $('#dbGo', box), pathEl = $('#dbPath', box);
+  const prev = async () => {
+    go.disabled = true;
+    out.innerHTML = '<div class="spinner"></div>';
+    try {
+      const p = await invoke('dbgl_preview', { dir: pathEl.value });
+      if (!p.games) { out.innerHTML = '<p class="bad">In dieser DBGL-Datenbank sind keine Spiele eingetragen.</p>'; return; }
+      out.innerHTML = `<div class="box"><h3>${p.games} Spiele gefunden</h3>
+        <p class="help">DOSBox-Versionen: ${esc(p.dosbox.join(', ') || '—')}</p>
+        <div class="dbgl-list">${p.titles.map(esc).join('<br>')}</div></div>`;
+      go.disabled = false;
+    } catch (e) { out.innerHTML = `<p class="bad">${esc(String(e))}</p>`; }
+  };
+  $('#dbPick', box).onclick = async () => {
+    try { const { path } = await api('POST', '/pick', { kind: 'folder', start: pathEl.value }); if (path) { pathEl.value = path; prev(); } } catch (e) { fail(e); }
+  };
+  $('#dbPrev', box).onclick = prev;
+  pathEl.onkeydown = (e) => { if (e.key === 'Enter') prev(); };
+  go.onclick = async () => {
+    go.disabled = true; go.textContent = 'Importiere …';
+    out.innerHTML = '<div class="spinner"></div><p class="help" style="text-align:center">Spiele und Cover werden übernommen …</p>';
+    try {
+      const r = await invoke('dbgl_import', { dir: pathEl.value });
+      out.innerHTML = `<div class="box"><h3>✓ ${r.added} Spiele importiert</h3>
+        <p class="help">${r.covers} Cover übernommen${r.skipped ? ` · ${r.skipped} schon vorhanden (übersprungen)` : ''}${r.installs_added ? ` · ${r.installs_added} DOSBox-Version(en) hinzugefügt` : ''}</p>
+        ${r.warnings.length ? `<details><summary class="help">${r.warnings.length} Hinweise anzeigen</summary><div class="dbgl-list">${r.warnings.map(esc).join('<br>')}</div></details>` : ''}</div>`;
+      go.textContent = 'Fertig';
+      state.settings = await api('GET', '/settings');
+      state.status = await api('GET', '/status');
+      renderBanner();
+      await reloadGames();
+    } catch (e) { out.innerHTML = `<p class="bad">${esc(String(e))}</p>`; go.disabled = false; go.textContent = 'Importieren'; }
   };
 }
 

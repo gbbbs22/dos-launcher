@@ -1,6 +1,7 @@
 //! DOS-Launcher – Tauri-Anwendung. Die Oberfläche (src/) ruft die Befehle hier per `invoke` auf.
 
 mod conf;
+mod dbgl;
 mod dosbox;
 mod model;
 mod scan;
@@ -140,8 +141,8 @@ fn open_data_dir(app: AppHandle, state: State<AppState>) -> Res<()> {
 
 #[tauri::command]
 fn open_url(app: AppHandle, url: String) -> Res<()> {
-    if !url.starts_with("https://") {
-        return Err("Nur https-Adressen werden geöffnet.".into());
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Nur Web-Adressen werden geöffnet.".into());
     }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
@@ -313,6 +314,72 @@ async fn scrape_details(state: State<'_, AppState>, source: String, gameref: Str
 }
 
 // ---------------------------------------------------------------------------
+// Import aus DBGL
+// ---------------------------------------------------------------------------
+#[tauri::command]
+async fn dbgl_preview(dir: String) -> Res<dbgl::Preview> {
+    tauri::async_runtime::spawn_blocking(move || dbgl::preview(Path::new(dir.trim())))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn dbgl_import(state: State<'_, AppState>, dir: String) -> Res<Value> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut settings = st.store.settings();
+        let imp = dbgl::convert(Path::new(dir.trim()), &settings)?;
+
+        // Neue DOSBox-Versionen übernehmen
+        let installs_added = imp.installs.len();
+        if installs_added > 0 {
+            settings.installs.extend(imp.installs.clone());
+            if settings.default_install.is_empty() {
+                settings.default_install = settings.installs[0].id.clone();
+            }
+            st.store.save_settings(&settings)?;
+        }
+
+        // Spiele übernehmen (bereits vorhandene – gleicher Name und Ordner – überspringen)
+        let key = |g: &Game| (g.name.to_lowercase(), g.folder.replace('/', "\\").to_lowercase());
+        let mut new_with_cover = Vec::new();
+        let (added, skipped) = st.store.with_games(|games| {
+            let known: std::collections::HashSet<_> = games.iter().map(key).collect();
+            let (mut added, mut skipped) = (0, 0);
+            for (mut g, cover) in imp.games {
+                if known.contains(&key(&g)) {
+                    skipped += 1;
+                    continue;
+                }
+                g.id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+                if g.added.is_none() {
+                    g.added = Some(now());
+                }
+                if let Some(c) = cover {
+                    new_with_cover.push((g.id.clone(), c));
+                }
+                games.push(g);
+                added += 1;
+            }
+            Ok((added, skipped))
+        })?;
+
+        // Cover kopieren
+        let mut covers = 0;
+        let mut warnings = imp.warnings;
+        for (id, path) in new_with_cover {
+            match fs::read(&path).map_err(|e| e.to_string()).and_then(|d| store_cover(&st, &id, d)) {
+                Ok(_) => covers += 1,
+                Err(e) => warnings.push(format!("Cover {}: {e}", path.display())),
+            }
+        }
+        Ok(json!({ "added": added, "skipped": skipped, "covers": covers, "installs_added": installs_added, "warnings": warnings }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------------------
 // Updates (über GitHub-Releases, signiert)
 // ---------------------------------------------------------------------------
 #[tauri::command]
@@ -412,7 +479,8 @@ pub fn run() {
             set_cover, remove_cover,
             get_settings, save_settings, detect_installs, get_status,
             pick, scan_folder, scrape_search, scrape_details,
-            app_version, check_update, install_update
+            app_version, check_update, install_update,
+            dbgl_preview, dbgl_import
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten des DOS-Launchers");

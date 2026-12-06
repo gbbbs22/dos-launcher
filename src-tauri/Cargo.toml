@@ -1,6 +1,6 @@
 [package]
 name = "dos-launcher"
-version = "0.4.0"
+version = "0.5.0"
 description = "Modernes Frontend für DOSBox"
 authors = ["DOS-Launcher"]
 license = "MIT"
