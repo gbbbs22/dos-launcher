@@ -46,6 +46,8 @@ jobs:
             echo "Version v$VER ist bereits veröffentlicht – nur Testbuild"
             echo "tag=" >> "$GITHUB_OUTPUT"
           fi
+          # Release-Text: nur die erste Zeile der Commit-Nachricht
+          echo "title=$(git log -1 --pretty=%s)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v4
         with:
@@ -69,7 +71,7 @@ jobs:
           tagName: ${{ steps.ver.outputs.tag }}
           releaseName: "DOS-Launcher v${{ steps.ver.outputs.version }}"
           releaseBody: |
-            ${{ github.event.head_commit.message }}
+            ${{ steps.ver.outputs.title }}
 
             Download: die Datei *-setup.exe herunterladen und ausführen. Bereits installierte Versionen bieten das Update beim Start automatisch an.
           releaseDraft: false

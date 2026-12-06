@@ -324,7 +324,9 @@ fn app_version(app: AppHandle) -> String {
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Res<Option<Value>> {
     let update = app
-        .updater()
+        .updater_builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
         .map_err(|e| e.to_string())?
         .check()
         .await
@@ -336,7 +338,9 @@ async fn check_update(app: AppHandle) -> Res<Option<Value>> {
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Res<()> {
     let update = app
-        .updater()
+        .updater_builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
         .map_err(|e| e.to_string())?
         .check()
         .await

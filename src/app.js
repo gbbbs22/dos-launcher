@@ -854,6 +854,7 @@ function restore(k) { try { return localStorage.getItem('dl_' + k); } catch { re
 
 /* ---------------------------------------------------------------- Updates */
 async function checkUpdate(manual = false) {
+  if (manual) toast('Suche nach Updates …');
   try {
     const u = await invoke('check_update');
     const b = $('#updateBanner');
@@ -865,6 +866,7 @@ async function checkUpdate(manual = false) {
     b.innerHTML = `<b>Update verfügbar:</b> Version ${esc(u.version)}${u.notes ? ` – <span class="help">${esc(u.notes.split('\n')[0])}</span>` : ''}
       <span class="spacer"></span><button class="btn primary" id="uInstall">Jetzt installieren</button><button class="btn ghost" id="uLater">Später</button>`;
     b.classList.remove('hidden');
+    if (manual) { closeModal(); toast(`Update auf Version ${u.version} verfügbar`, 'ok'); }
     $('#uLater').onclick = () => b.classList.add('hidden');
     $('#uInstall').onclick = async () => {
       const btn = $('#uInstall');
