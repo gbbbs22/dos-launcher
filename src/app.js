@@ -86,7 +86,11 @@ function initials(name) {
   return (w.length === 1 ? w[0].slice(0, 2) : w[0][0] + w[1][0]).toUpperCase();
 }
 function coverHTML(g, withName = false) {
-  if (g.cover) return `<img src="${coverUrl(g.cover)}" alt="" loading="lazy">`;
+  if (g.cover) {
+    const url = coverUrl(g.cover);
+    // Bild vollständig zeigen; die freien Ränder füllt eine unscharfe Kopie des Bildes
+    return `<div class="cover-bg" style="background-image:url('${url}')"></div><img src="${url}" alt="" loading="lazy">`;
+  }
   return `<div class="ph" style="--h:${hue(g.name)}">${esc(initials(g.name))}${withName ? `<small>${esc(g.name)}</small>` : ''}</div>`;
 }
 const isRunning = (id) => state.status.running.includes(id);
@@ -275,7 +279,8 @@ function openDetail(id) {
       </div>
     </div></div>
     <div class="m-foot">
-      <button class="btn danger left" id="dDelete">Löschen</button>
+      <button class="btn left" id="dOk">OK</button>
+      <button class="btn danger" id="dDelete">Löschen</button>
       <button class="btn" id="dConf">Konfiguration ansehen</button>
       <button class="btn primary" id="dEdit">Bearbeiten</button>
     </div>`, 'wide');
@@ -297,6 +302,7 @@ function openDetail(id) {
     try { await api('DELETE', `/games/${id}/cover`); await reloadGames(); } catch (e) { fail(e); }
   });
   $('#dEdit', box).onclick = () => openEditor(g);
+  $('#dOk', box).onclick = closeModal;
   $('#dConf', box).onclick = () => openConf(id);
   $('#dDelete', box).onclick = async () => {
     if (!confirm(`„${g.name}“ aus dem Launcher entfernen?\n\nDie Spieldateien selbst werden NICHT gelöscht.`)) return;
@@ -312,7 +318,7 @@ async function openConf(id) {
         <option value="play">Spielen</option><option value="setup">Setup</option><option value="dos">DOS-Eingabe</option></select>
         <span class="help" style="align-self:center">So sieht die .conf aus, die beim Start an DOSBox übergeben wird.</span></div>
       <pre class="conf" id="cText">…</pre></div>
-    <div class="m-foot"><button class="btn" id="cBack">← Zurück</button></div>`);
+    <div class="m-foot"><button class="btn left" id="cBack">← Zurück zum Spiel</button><button class="btn primary" data-close>OK</button></div>`);
   const load = async () => {
     try { $('#cText', box).textContent = (await api('GET', `/games/${id}/conf?mode=${$('#cMode', box).value}`)).conf; } catch (e) { fail(e); }
   };
