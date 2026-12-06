@@ -83,6 +83,45 @@ fn update_game(state: State<AppState>, id: String, data: Value) -> Res<Value> {
     Ok(public(&state, &g))
 }
 
+/// Mehrfachbearbeitung: dieselben Änderungen auf mehrere Spiele anwenden (alles oder nichts)
+#[tauri::command]
+fn update_games(state: State<AppState>, ids: Vec<String>, data: Value) -> Res<usize> {
+    let data = obj(data)?;
+    state.store.with_games(|games| {
+        let mut changed = Vec::new();
+        for id in &ids {
+            let g = games.iter().find(|g| &g.id == id).ok_or("Spiel nicht gefunden")?;
+            let mut copy = g.clone();
+            apply_patch(&mut copy, &data).map_err(|e| format!("{}: {e}", g.name))?;
+            changed.push(copy);
+        }
+        for c in &changed {
+            if let Some(g) = games.iter_mut().find(|g| g.id == c.id) {
+                *g = c.clone();
+            }
+        }
+        Ok(changed.len())
+    })
+}
+
+#[tauri::command]
+fn delete_games(state: State<AppState>, ids: Vec<String>) -> Res<usize> {
+    let removed = state.store.with_games(|games| {
+        let (gone, keep): (Vec<Game>, Vec<Game>) = std::mem::take(games).into_iter().partition(|g| ids.contains(&g.id));
+        *games = keep;
+        Ok(gone)
+    })?;
+    for g in &removed {
+        if !g.cover.is_empty() {
+            let _ = fs::remove_file(state.store.covers().join(&g.cover));
+        }
+        for mode in ["play", "setup", "dos"] {
+            let _ = fs::remove_file(state.store.confs().join(format!("{}-{mode}.conf", g.id)));
+        }
+    }
+    Ok(removed.len())
+}
+
 #[tauri::command]
 fn delete_game(state: State<AppState>, id: String) -> Res<()> {
     let g = state.store.with_games(|games| {
@@ -474,7 +513,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            list_games, create_game, update_game, delete_game, get_conf,
+            list_games, create_game, update_game, update_games, delete_game, delete_games, get_conf,
             launch_game, stop_game, open_game_folder, open_data_dir, open_url,
             set_cover, remove_cover,
             get_settings, save_settings, detect_installs, get_status,

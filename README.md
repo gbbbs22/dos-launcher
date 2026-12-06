@@ -3,7 +3,7 @@
 Ein modernes Frontend für **DOSBox Staging, DOSBox-X und DOSBox** – inspiriert von DBGL.
 Verwalte deine DOS-Spiele in einer Cover-Galerie, stelle jedes Spiel einzeln ein und starte es mit einem Klick.
 
-![Version](https://img.shields.io/badge/version-0.5.1-f5b83d) ![Windows](https://img.shields.io/badge/Windows-10%2F11-blue)
+![Version](https://img.shields.io/badge/version-0.6.0-f5b83d) ![Windows](https://img.shields.io/badge/Windows-10%2F11-blue)
 
 ## Funktionen
 
@@ -18,6 +18,9 @@ Verwalte deine DOS-Spiele in einer Cover-Galerie, stelle jedes Spiel einzeln ein
 - **Spielzeit**, Anzahl der Starts, zuletzt gespielt
 - **Cover von MobyGames** per Klick und Hineinziehen, eigene Bilder per Drag & Drop
 - **Automatische Suche** (optional) über IGDB oder die MobyGames-API
+- **Vorlagen** wie in DBGL – zehn eingebaute Epochen vom IBM PC/XT bis zum Pentium plus eigene Vorlagen
+- **Ein-Klick-Konfiguration**: passende, zeitgemäße Hardware anhand des Erscheinungsjahres – für ein Spiel oder die ganze Sammlung
+- **Mehrfachbearbeitung**: mehrere Spiele auswählen (auch Strg+Klick) und gemeinsam ändern, als Favorit markieren oder entfernen
 - **Ordner scannen**: legt alle Spiele eines Ordners automatisch an
 - **Import aus DBGL**: übernimmt die komplette Sammlung aus dem DOSBox Game Launcher – Profile mit allen
   Einstellungen und Laufwerken, Infos, Links, eigene Felder, Statistik, DOSBox-Versionen und Cover

@@ -8,7 +8,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 const state = {
   games: [], settings: null, status: { running: [], dosbox_ok: true, scrapers: [] },
-  search: '', filter: 'all', genre: '', sort: 'name', sortDesc: false, view: 'grid', openDetail: null,
+  search: '', filter: 'all', genre: '', sort: 'name', sortDesc: false, view: 'grid', openDetail: null, selecting: false, selected: new Set(),
 };
 
 /* ---------------------------------------------------------------- Backend (Tauri) */
@@ -191,11 +191,13 @@ function render() {
   }
   empty.classList.add('hidden');
   grid.className = state.view === 'table' ? 'table-wrap' : 'grid';
+  renderSelectionBar();
   if (state.view === 'table') return renderTable(list, grid);
   grid.innerHTML = list.map((g) => {
     const run = isRunning(g.id);
     const sub = [g.year, (g.genre || '').split(',')[0]].filter(Boolean).join(' · ');
-    return `<div class="card${run ? ' running' : ''}" data-id="${g.id}" tabindex="0">
+    return `<div class="card${run ? ' running' : ''}${state.selected.has(g.id) ? ' selected' : ''}" data-id="${g.id}" tabindex="0">
+      ${state.selecting ? `<span class="sel-box">${state.selected.has(g.id) ? '✓' : ''}</span>` : ''}
       <div class="cover">${coverHTML(g, true)}
         ${run ? '<span class="badge-run">● läuft</span>' : ''}
         ${g.favorite ? '<span class="badge-fav">★</span>' : ''}
@@ -217,8 +219,8 @@ function renderTable(list, el) {
   const arrow = (k) => (k && state.sort === k ? (state.sortDesc ? ' ▲' : ' ▼') : '');
   el.innerHTML = `<table class="gtable"><thead><tr>${COLUMNS.map(([c, label, sk]) =>
     `<th class="c-${c}${sk ? ' sortable' : ''}"${sk ? ` data-sort="${sk}"` : ''}>${label}${arrow(sk)}</th>`).join('')}</tr></thead>
-    <tbody>${list.map((g) => `<tr class="card${isRunning(g.id) ? ' running' : ''}" data-id="${g.id}" tabindex="0">
-      <td class="c-fav">${g.favorite ? '★' : ''}</td>
+    <tbody>${list.map((g) => `<tr class="card${isRunning(g.id) ? ' running' : ''}${state.selected.has(g.id) ? ' selected' : ''}" data-id="${g.id}" tabindex="0">
+      <td class="c-fav">${state.selecting ? `<span class="sel-box inline">${state.selected.has(g.id) ? '✓' : ''}</span>` : g.favorite ? '★' : ''}</td>
       <td class="c-name"><span class="t-thumb">${g.cover ? `<img src="${coverUrl(g.cover)}" alt="" loading="lazy">` : ''}</span>${esc(g.name)}${isRunning(g.id) ? ' <span class="badge-run inline">● läuft</span>' : ''}</td>
       <td>${esc(g.year)}</td><td>${esc(g.genre)}</td><td>${esc(g.developer)}</td><td>${esc(g.publisher)}</td>
       <td>${g.playtime ? fmtTime(g.playtime) : '—'}</td><td>${g.last_played ? fmtDate(g.last_played) : '—'}</td>
@@ -294,6 +296,9 @@ function openDetail(id) {
           <button class="btn" id="dDos" title="DOSBox mit gemountetem Spielordner, ohne Spiel zu starten">C:\\&gt; DOS-Eingabe</button>
           <button class="btn" id="dFolder">📁 Ordner</button>
         </div>
+        ${g.year && eraFor(g.year) && hasDefaultHardware(g) ? `<div class="suggest">
+          <div><b>Passende Hardware für ${esc(g.year)}</b><span class="help">${esc(eraFor(g.year).name)}</span></div>
+          <button class="btn" id="dEra">Übernehmen</button></div>` : ''}
         <div class="stats">
           <div class="stat"><b>${fmtTime(g.playtime)}</b><span>Spielzeit</span></div>
           <div class="stat"><b>${g.play_count || 0}×</b><span>gestartet</span></div>
@@ -337,6 +342,9 @@ function openDetail(id) {
     try { await api('DELETE', `/games/${id}/cover`); await reloadGames(); } catch (e) { fail(e); }
   });
   $('#dEdit', box).onclick = () => openEditor(g);
+  $('#dEra', box)?.addEventListener('click', async () => {
+    try { await api('PUT', `/games/${id}`, eraFor(g.year).values); toast('Hardware eingestellt', 'ok'); await reloadGames(); } catch (e) { fail(e); }
+  });
   $('#dOk', box).onclick = closeModal;
   $('#dConf', box).onclick = () => openConf(id);
   $('#dDelete', box).onclick = async () => {
@@ -552,7 +560,49 @@ function fieldInner(f, g) {
   }
 }
 
+const TEMPLATE_KEYS = ['dosbox', 'machine', 'core', 'cycles', 'memsize', 'sbtype', 'gus', 'mpu401', 'fullscreen', 'aspect', 'output', 'frameskip', 'scaler', 'scaler_forced', 'fullresolution', 'windowresolution', 'fulldouble', 'shader', 'integer_scaling', 'loadfix', 'loadfix_kb', 'exit_after', 'extra_conf'];
 const DEFAULTS = { loadfix_kb: 64, exe_params: '', mounts: [], opts: {}, output: '', scaler: '', frameskip: '', shader: '', integer_scaling: '', fullresolution: '', windowresolution: '', machine: 'svga_s3', core: 'auto', cycles: 'auto', memsize: 16, sbtype: 'sb16', mpu401: 'intelligent', aspect: true, exit_after: true, dosbox: '' };
+
+/* ---------------------------------------------------------------- Vorlagen */
+// Eingebaute Epochen-Vorlagen: zeitgemäße Hardware. „from/to“ = Erscheinungsjahre für die automatische Wahl.
+const ERAS = [
+  { id: 'era-xt', name: 'IBM PC/XT · 8088 4,77 MHz · CGA · PC-Lautsprecher', years: '–1984', from: 0, to: 1984,
+    values: { machine: 'cga', core: 'normal', cycles: '300', memsize: 1, sbtype: 'none', gus: false, mpu401: 'none' } },
+  { id: 'era-pcjr', name: 'IBM PCjr · 8088 4,77 MHz · PCjr-Grafik & -Sound', years: '1984',
+    values: { machine: 'pcjr', core: 'normal', cycles: '300', memsize: 1, sbtype: 'none', gus: false, mpu401: 'none' } },
+  { id: 'era-herc', name: 'Turbo-XT · 8088 8 MHz · Hercules · PC-Lautsprecher', years: '1984–87',
+    values: { machine: 'hercules', core: 'normal', cycles: '500', memsize: 1, sbtype: 'none', gus: false, mpu401: 'none' } },
+  { id: 'era-tandy', name: 'Tandy 1000 · 8088 7 MHz · Tandy-Grafik & -Sound', years: '1985–88',
+    values: { machine: 'tandy', core: 'normal', cycles: '500', memsize: 1, sbtype: 'none', gus: false, mpu401: 'none', opts: { 'speaker.tandy': 'on' } } },
+  { id: 'era-at', name: 'IBM AT · 286 12 MHz · EGA · AdLib', years: '1985–88', from: 1985, to: 1988,
+    values: { machine: 'ega', core: 'normal', cycles: '1800', memsize: 1, sbtype: 'sb1', gus: false, mpu401: 'none', opts: { 'sblaster.oplmode': 'opl2' } } },
+  { id: 'era-386sx', name: '386SX 20 MHz · VGA · Sound Blaster 2.0', years: '1989–90', from: 1989, to: 1990,
+    values: { machine: 'vgaonly', core: 'normal', cycles: '4000', memsize: 2, sbtype: 'sb2', gus: false, mpu401: 'intelligent' } },
+  { id: 'era-386dx', name: '386DX 40 MHz · SVGA · Sound Blaster Pro', years: '1991–92', from: 1991, to: 1992,
+    values: { machine: 'svga_s3', core: 'auto', cycles: '9000', memsize: 8, sbtype: 'sbpro2', gus: false, mpu401: 'intelligent' } },
+  { id: 'era-486', name: '486DX2 66 MHz · SVGA · Sound Blaster 16', years: '1993–94', from: 1993, to: 1994,
+    values: { machine: 'svga_s3', core: 'auto', cycles: '25000', memsize: 16, sbtype: 'sb16', gus: false, mpu401: 'intelligent' } },
+  { id: 'era-p75', name: 'Pentium 75 MHz · SVGA · Sound Blaster 16', years: '1995', from: 1995, to: 1995,
+    values: { machine: 'svga_s3', core: 'dynamic', cycles: '40000', memsize: 16, sbtype: 'sb16', gus: false, mpu401: 'intelligent' } },
+  { id: 'era-p166', name: 'Pentium 166 MHz · SVGA · Sound Blaster 16', years: 'ab 1996', from: 1996, to: 9999,
+    values: { machine: 'svga_s3', core: 'dynamic', cycles: 'max', memsize: 32, sbtype: 'sb16', gus: false, mpu401: 'intelligent' } },
+];
+const eraFor = (year) => {
+  const y = parseInt(String(year || '').match(/\d{4}/)?.[0]);
+  return y ? ERAS.find((e) => e.from !== undefined && y >= e.from && y <= e.to) : null;
+};
+const allTemplates = () => [...ERAS, ...(state.settings?.templates || [])];
+const templateById = (id) => allTemplates().find((t) => t.id === id);
+// Hat ein Spiel noch die Hardware-Standardwerte? Dann lohnt der Vorschlag nach Jahr.
+const hasDefaultHardware = (g) => g.machine === 'svga_s3' && g.cycles === 'auto' && g.sbtype === 'sb16' && Number(g.memsize) === 16 && g.core === 'auto';
+function templateOptions(withAuto, year) {
+  const era = withAuto && eraFor(year);
+  const own = state.settings?.templates || [];
+  return `<option value="">— Vorlage wählen —</option>
+    ${withAuto ? `<option value="__auto">Automatisch nach Erscheinungsjahr${era ? ` (${esc(era.years)}: ${esc(era.name.split(' · ')[0])})` : ''}</option>` : ''}
+    <optgroup label="Epochen">${ERAS.map((e) => `<option value="${e.id}">${esc(e.years)} · ${esc(e.name)}</option>`).join('')}</optgroup>
+    ${own.length ? `<optgroup label="Eigene Vorlagen">${own.map((t) => `<option value="${esc(t.id)}">${esc(t.name)}</option>`).join('')}</optgroup>` : ''}`;
+}
 
 function openEditor(game) {
   const isNew = !game || !game.id;
@@ -561,6 +611,13 @@ function openEditor(game) {
   const names = Object.keys(tabs);
   const box = modal(`
     <div class="m-head"><h2>${isNew ? 'Spiel hinzufügen' : 'Bearbeiten – ' + esc(g.name)}</h2><button class="x" data-close>×</button></div>
+    <div class="tpl-bar">
+      <span class="help">Vorlage</span>
+      <select class="select" id="eTpl">${templateOptions(true, g.year)}</select>
+      <button class="btn" id="eTplApply">Anwenden</button>
+      <span class="spacer"></span>
+      <span id="eTplSaveWrap"><button class="btn ghost" id="eTplSave">Als Vorlage speichern …</button></span>
+    </div>
     <div class="tabs">${names.map((n, i) => `<button class="tab${i ? '' : ' active'}" data-tab="${i}">${n}</button>`).join('')}</div>
     <div class="m-body">${names.map((n, i) => `<div class="form" data-pane="${i}"${i ? ' style="display:none"' : ''}>${tabs[n].map((f) => fieldHTML(f, g)).join('')}</div>`).join('')}</div>
     <div class="m-foot">
@@ -634,8 +691,60 @@ function openEditor(game) {
     wireMount(mountsEl.lastElementChild);
   };
 
+  // Feldwert setzen (für Vorlagen) – alle Varianten-Kopien eines Feldes
+  const setField = (key, value) => {
+    Object.values(tabs).flat().filter((f) => f.key === key).forEach((f) => {
+      const el = $('#' + fieldId(f), box);
+      if (!el) return;
+      if (f.type === 'check') el.checked = !!value;
+      else if (f.type === 'combo') {
+        const v = String(value ?? '');
+        const known = v === '' || f.options.includes(v);
+        el.value = known ? v : '__custom';
+        const inp = $('#' + fieldId(f) + '_custom', box);
+        inp.value = known ? '' : v;
+        inp.classList.toggle('hidden', known);
+      } else el.value = String(value ?? '');
+    });
+  };
+  const applyTemplate = (t) => {
+    Object.entries(t.values).forEach(([k, v]) => {
+      if (k === 'opts') Object.entries(v).forEach(([ok, ov]) => setField('opt:' + ok, ov));
+      else setField(k, v);
+    });
+    applyVariant();
+  };
+  $('#eTplApply', box).onclick = () => {
+    const id = $('#eTpl', box).value;
+    if (!id) return;
+    const t = id === '__auto' ? eraFor($('#f_year', box).value) : templateById(id);
+    if (!t) return toast('Für die automatische Wahl bitte unter „Infos“ das Erscheinungsjahr eintragen.', 'error');
+    applyTemplate(t);
+    toast(`Vorlage „${t.name}“ eingesetzt – mit Speichern übernehmen`, 'ok');
+  };
+  $('#eTplSave', box).onclick = () => {
+    const wrap = $('#eTplSaveWrap', box);
+    wrap.innerHTML = `<input class="input" id="eTplName" placeholder="Name der Vorlage" style="width:200px"> <button class="btn primary" id="eTplOk">Speichern</button>`;
+    $('#eTplName', box).focus();
+    const save = async () => {
+      const name = $('#eTplName', box).value.trim();
+      if (!name) return;
+      const data = collect();
+      const values = Object.fromEntries(Object.entries(data).filter(([k]) => TEMPLATE_KEYS.includes(k)));
+      values.opts = Object.fromEntries(Object.entries(data.opts).filter(([, v]) => v !== ''));
+      try {
+        const templates = [...(state.settings.templates || []), { id: '', name, values }];
+        state.settings = await api('PUT', '/settings', { templates });
+        $('#eTpl', box).innerHTML = templateOptions(true, $('#f_year', box).value);
+        wrap.innerHTML = '<span class="help">✓ Vorlage gespeichert</span>';
+      } catch (e) { fail(e); }
+    };
+    $('#eTplOk', box).onclick = save;
+    $('#eTplName', box).onkeydown = (e) => { if (e.key === 'Enter') save(); };
+  };
+
   $('#eCancel', box).onclick = () => (isNew ? closeModal() : openDetail(g.id));
-  $('#eSave', box).onclick = async () => {
+  const collect = () => {
     const data = { opts: {} };
     const variant = currentVariant();
     Object.values(tabs).flat().forEach((f) => {
@@ -653,6 +762,10 @@ function openEditor(game) {
       else data[f.key] = val;
     });
     data.mounts = $$('.mount-row', mountsEl).map((row) => Object.fromEntries($$('[data-m]', row).map((el) => [el.dataset.m, el.value.trim()])));
+    return data;
+  };
+  $('#eSave', box).onclick = async () => {
+    const data = collect();
     try {
       const saved = isNew ? await api('POST', '/games', data) : await api('PUT', `/games/${g.id}`, data);
       toast(isNew ? 'Spiel hinzugefügt' : 'Gespeichert', 'ok');
@@ -880,6 +993,11 @@ function openSettings() {
         </div>
       </div>
       <div class="box">
+        <h3>Eigene Vorlagen</h3>
+        <p class="help">Eigene Vorlagen legst du im Bearbeiten-Dialog eines Spiels mit „Als Vorlage speichern …“ an.</p>
+        <div id="tplList"></div>
+      </div>
+      <div class="box">
         <h3>Import aus DBGL</h3>
         <p class="help">Übernimmt deine Spiele aus dem DOSBox Game Launcher – mit Einstellungen, Infos, Statistik und Covern.</p>
         <button class="btn" id="sDbgl">DBGL-Sammlung importieren …</button>
@@ -926,6 +1044,14 @@ function openSettings() {
     });
   };
   renderInst();
+  const renderTpl = () => {
+    const el = $('#tplList', box);
+    el.innerHTML = s.templates?.length
+      ? s.templates.map((t, i) => `<div class="tpl-row"><span>${esc(t.name)}</span><button class="btn danger" data-tdel="${i}" title="Löschen">✕</button></div>`).join('')
+      : '<p class="help">Noch keine eigenen Vorlagen.</p>';
+    $$('[data-tdel]', el).forEach((b) => (b.onclick = () => { s.templates.splice(+b.dataset.tdel, 1); renderTpl(); }));
+  };
+  renderTpl();
 
   $('#iAdd', box).onclick = () => {
     s.installs.push({ id: Math.random().toString(36).slice(2, 10), name: '', path: '', variant: 'staging', args: '' });
@@ -946,7 +1072,7 @@ function openSettings() {
   $('#sSave', box).onclick = async () => {
     try {
       state.settings = await api('PUT', '/settings', {
-        installs: s.installs, default_install: s.default_install,
+        installs: s.installs, default_install: s.default_install, templates: s.templates || [],
         moby_api_key: $('#sMoby', box).value, igdb_client_id: $('#sIgdbId', box).value, igdb_client_secret: $('#sIgdbSec', box).value,
       });
       state.status = await api('GET', '/status');
@@ -954,6 +1080,144 @@ function openSettings() {
       toast('Einstellungen gespeichert', 'ok');
       closeModal();
     } catch (e) { fail(e); }
+  };
+}
+
+/* ---------------------------------------------------------------- Auswahl & Mehrfachbearbeitung */
+function toggleSelect(id) {
+  if (state.selected.has(id)) state.selected.delete(id); else state.selected.add(id);
+  render();
+}
+function setSelecting(on) {
+  state.selecting = on;
+  if (!on) state.selected.clear();
+  $('#btnSelect').classList.toggle('active', on);
+  render();
+}
+function renderSelectionBar() {
+  const bar = $('#selBar');
+  if (!state.selecting) { bar.classList.add('hidden'); return; }
+  const n = state.selected.size;
+  bar.innerHTML = `<b>${n} ausgewählt</b>
+    <button class="btn ghost" id="selAll">Alle sichtbaren</button>
+    <span class="sep"></span>
+    <button class="btn primary" id="selEdit"${n ? '' : ' disabled'}>Bearbeiten …</button>
+    <button class="btn" id="selFav"${n ? '' : ' disabled'}>★ Favorit</button>
+    <button class="btn danger" id="selDel"${n ? '' : ' disabled'}>Entfernen</button>
+    <span class="sep"></span>
+    <button class="btn ghost" id="selDone">Fertig</button>`;
+  bar.classList.remove('hidden');
+  $('#selAll').onclick = () => { const vis = visibleGames().map((g) => g.id); const all = vis.every((id) => state.selected.has(id)); vis.forEach((id) => (all ? state.selected.delete(id) : state.selected.add(id))); render(); };
+  $('#selDone').onclick = () => setSelecting(false);
+  $('#selEdit').onclick = openBulkEditor;
+  $('#selFav').onclick = async () => {
+    const ids = [...state.selected];
+    const allFav = ids.every((id) => gameById(id)?.favorite);
+    try { await invoke('update_games', { ids, data: { favorite: !allFav } }); toast(allFav ? 'Favoriten entfernt' : 'Als Favoriten markiert', 'ok'); await reloadGames(); } catch (e) { toast(String(e), 'error'); }
+  };
+  $('#selDel').onclick = async () => {
+    const ids = [...state.selected];
+    if (!confirm(`${ids.length} Spiel(e) aus dem Launcher entfernen?\n\nDie Spieldateien selbst werden NICHT gelöscht.`)) return;
+    try { await invoke('delete_games', { ids }); state.selected.clear(); toast(`${ids.length} Spiel(e) entfernt`); await reloadGames(); } catch (e) { toast(String(e), 'error'); }
+  };
+}
+
+// Felder für die Mehrfachbearbeitung: alles Technische + Infos ohne Freitext
+function bulkFields() {
+  const skip = new Set(['name', 'folder', 'exe', 'exe_params', 'setup_exe', 'cd_image', 'mounts', 'description', 'notes', 'autoexec_before', 'autoexec_after', 'extra_conf']);
+  const out = {};
+  Object.entries(editorFields()).forEach(([tab, fields]) => {
+    const seen = new Map();
+    const list = [];
+    fields.forEach((f) => {
+      if (f.section) { list.push({ section: f.section }); return; }
+      if (skip.has(f.key)) return;
+      if (seen.has(f.key)) {
+        // Varianten-Kopien zusammenführen: Optionen vereinen
+        const first = seen.get(f.key);
+        if (f.options) {
+          const norm = (o) => (Array.isArray(o) ? o : [o, o]);
+          const have = new Set(first.options.map((o) => norm(o)[0]));
+          first.options = [...first.options.map(norm), ...f.options.map(norm).filter(([v]) => !have.has(v))];
+          first.type = first.type === 'combo' ? 'select' : first.type;
+        }
+        return;
+      }
+      const copy = { ...f, options: f.options ? [...f.options] : undefined, variants: undefined };
+      seen.set(f.key, copy);
+      list.push(copy);
+    });
+    // leere Abschnitte entfernen
+    const cleaned = list.filter((f, i) => !f.section || (list[i + 1] && !list[i + 1].section));
+    if (cleaned.some((f) => !f.section)) out[tab] = cleaned;
+  });
+  return out;
+}
+
+function bulkFieldHTML(f, i) {
+  if (f.section) return `<div class="section-title">${esc(f.section)}</div>`;
+  const id = 'b_' + i;
+  const keep = '<option value="__keep" selected>— unverändert —</option>';
+  const cls = 'field' + (f.full ? ' full' : '');
+  let control;
+  if (f.type === 'check') control = `<select id="${id}">${keep}<option value="true">An</option><option value="false">Aus</option></select>`;
+  else if (f.type === 'select' || f.type === 'combo') {
+    const opts = f.options.map((o) => (Array.isArray(o) ? o : [o, o]));
+    if (f.type === 'combo' && !opts.some(([v]) => v === '')) opts.unshift(['', 'Standard']);
+    control = `<select id="${id}">${keep}${opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select>`;
+  } else control = `<input class="input" id="${id}" placeholder="— unverändert —"${f.type === 'number' ? ` type="number" min="${f.min}" max="${f.max}"` : ''}>`;
+  return `<div class="${cls}"><label for="${id}">${esc(f.label)}</label>${control}</div>`;
+}
+
+function openBulkEditor() {
+  const ids = [...state.selected];
+  const tabs = bulkFields();
+  const names = Object.keys(tabs);
+  const flat = [];
+  const box = modal(`
+    <div class="m-head"><h2>${ids.length} Spiele bearbeiten</h2><button class="x" data-close>×</button></div>
+    <div class="tpl-bar">
+      <span class="help">Vorlage</span>
+      <select class="select" id="bTpl">${templateOptions(true, '')}</select>
+      <span class="help">Nur geänderte Felder werden übernommen – alles auf „unverändert“ bleibt, wie es ist.</span>
+    </div>
+    <div class="tabs">${names.map((n, i) => `<button class="tab${i ? '' : ' active'}" data-tab="${i}">${n}</button>`).join('')}</div>
+    <div class="m-body">${names.map((n, i) => `<div class="form" data-pane="${i}"${i ? ' style="display:none"' : ''}>${tabs[n].map((f) => { flat.push(f); return bulkFieldHTML(f, flat.length - 1); }).join('')}</div>`).join('')}</div>
+    <div class="m-foot"><button class="btn left" data-close>Abbrechen</button><button class="btn primary" id="bSave">Auf ${ids.length} Spiele anwenden</button></div>`);
+  $$('.tab', box).forEach((t) => (t.onclick = () => {
+    $$('.tab', box).forEach((x) => x.classList.toggle('active', x === t));
+    $$('[data-pane]', box).forEach((p) => (p.style.display = p.dataset.pane === t.dataset.tab ? '' : 'none'));
+  }));
+  $('#bSave', box).onclick = async () => {
+    const data = { opts: {} };
+    flat.forEach((f, i) => {
+      if (f.section) return;
+      const el = $('#b_' + i, box);
+      let v = el.value;
+      if (v === '__keep' || (el.tagName === 'INPUT' && v.trim() === '')) return;
+      if (f.type === 'check') v = v === 'true';
+      else if (f.type === 'number') v = Number(v);
+      if (f.key.startsWith('opt:')) data.opts[f.key.slice(4)] = v; else data[f.key] = v;
+    });
+    if (!Object.keys(data.opts).length) delete data.opts;
+    const tpl = $('#bTpl', box).value;
+    const btn = $('#bSave', box);
+    btn.disabled = true;
+    try {
+      // 1. Vorlage (bei „automatisch“ je Spiel nach Jahr), 2. einzeln geänderte Felder
+      let noYear = 0;
+      if (tpl === '__auto') {
+        const groups = new Map();
+        ids.forEach((id) => { const e = eraFor(gameById(id)?.year); if (!e) { noYear++; return; } groups.set(e, [...(groups.get(e) || []), id]); });
+        for (const [era, gids] of groups) await invoke('update_games', { ids: gids, data: era.values });
+      } else if (tpl) {
+        await invoke('update_games', { ids, data: templateById(tpl).values });
+      }
+      if (Object.keys(data).length) await invoke('update_games', { ids, data });
+      toast(`${ids.length} Spiele aktualisiert${noYear ? ` – ${noYear} ohne Erscheinungsjahr übersprungen (Vorlage)` : ''}`, 'ok');
+      closeModal();
+      await reloadGames();
+    } catch (e) { toast(String(e), 'error'); btn.disabled = false; }
   };
 }
 
@@ -1029,6 +1293,13 @@ function openScan() {
 
 /* ---------------------------------------------------------------- Events */
 $('#grid').addEventListener('click', (e) => {
+  const card0 = e.target.closest('.card');
+  if (card0 && (state.selecting || e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    state.selecting = true;
+    toggleSelect(card0.dataset.id);
+    return;
+  }
   const play = e.target.closest('[data-play]');
   if (play) { e.stopPropagation(); return isRunning(play.dataset.play) ? openDetail(play.dataset.play) : launch(play.dataset.play); }
   const card = e.target.closest('.card');
@@ -1042,6 +1313,7 @@ $('#search').addEventListener('input', (e) => { state.search = e.target.value; r
 $('#genre').addEventListener('change', (e) => { state.genre = e.target.value; render(); });
 $('#sort').addEventListener('change', (e) => { state.sort = e.target.value; state.sortDesc = false; save('sort', state.sort); render(); });
 $$('[data-view]').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+$('#btnSelect').onclick = () => setSelecting(!state.selecting);
 function setView(v) {
   state.view = v;
   $$('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
@@ -1063,6 +1335,7 @@ $('#btnSettings').onclick = openSettings;
 $('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('#modal').classList.contains('hidden')) closeModal();
+  else if (e.key === 'Escape' && state.selecting) setSelecting(false);
   if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') { e.preventDefault(); $('#search').focus(); }
 });
 

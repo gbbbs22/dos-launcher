@@ -172,10 +172,27 @@ pub struct Install {
     pub args: String,
 }
 
+/// Eigene Vorlage: Name + Einstellungen (gleiche Schlüssel wie beim Bearbeiten eines Spiels)
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Template {
+    pub id: String,
+    pub name: String,
+    pub values: Map<String, Value>,
+}
+
+/// Felder, die eine Vorlage setzen darf (Technik, keine Infos wie Name oder Ordner)
+pub const TEMPLATE_KEYS: [&str; 24] = [
+    "dosbox", "machine", "core", "cycles", "memsize", "sbtype", "gus", "mpu401", "fullscreen", "aspect",
+    "output", "frameskip", "scaler", "scaler_forced", "fullresolution", "windowresolution", "fulldouble",
+    "shader", "integer_scaling", "loadfix", "loadfix_kb", "exit_after", "extra_conf", "opts",
+];
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub installs: Vec<Install>,
+    pub templates: Vec<Template>,
     pub default_install: String,
     pub igdb_client_id: String,
     pub igdb_client_secret: String,
@@ -419,6 +436,31 @@ pub fn clean_settings(body: &Map<String, Value>, current: &Settings) -> Settings
                     variant,
                     args: single_line(&get("args")),
                 })
+            })
+            .collect();
+    }
+    if let Some(Value::Array(list)) = body.get("templates") {
+        s.templates = list
+            .iter()
+            .filter_map(|t| {
+                let o = t.as_object()?;
+                let name = single_line(&o.get("name").map(val_str).unwrap_or_default());
+                if name.is_empty() {
+                    return None;
+                }
+                let mut id = Regex::new(r"\W").unwrap().replace_all(&o.get("id").map(val_str).unwrap_or_default(), "").to_string();
+                if id.is_empty() {
+                    id = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
+                }
+                let values = o
+                    .get("values")
+                    .and_then(|v| v.as_object())
+                    .map(|m| m.iter().filter(|(k, _)| TEMPLATE_KEYS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect())
+                    .unwrap_or_default();
+                // Vorlage muss gültige Werte ergeben
+                let mut probe = Game { name: "x".into(), ..Default::default() };
+                apply_patch(&mut probe, &values).ok()?;
+                Some(Template { id, name, values })
             })
             .collect();
     }
