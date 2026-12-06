@@ -20,7 +20,7 @@ const ROUTES = [
   ['POST', /^\/games$/, (m, b) => ['create_game', { data: b }]],
   ['PUT', /^\/games\/([\w-]+)$/, (m, b) => ['update_game', { id: m[1], data: b }]],
   ['DELETE', /^\/games\/([\w-]+)$/, (m) => ['delete_game', { id: m[1] }]],
-  ['POST', /^\/games\/([\w-]+)\/launch$/, (m, b) => ['launch_game', { id: m[1], mode: b.mode }, (name) => ({ dosbox: name })]],
+  ['POST', /^\/games\/([\w-]+)\/launch$/, (m, b) => ['launch_game', { id: m[1], mode: b.mode, net: b.net || null }, (name) => ({ dosbox: name })]],
   ['POST', /^\/games\/([\w-]+)\/stop$/, (m) => ['stop_game', { id: m[1] }]],
   ['POST', /^\/games\/([\w-]+)\/open-folder$/, (m) => ['open_game_folder', { id: m[1] }]],
   ['POST', /^\/games\/([\w-]+)\/cover$/, (m, b) => ['set_cover', { id: m[1], body: b }]],
@@ -278,9 +278,9 @@ function renderTable(list, el) {
   }));
 }
 
-async function launch(id, mode = 'play') {
+async function launch(id, mode = 'play', net = null) {
   try {
-    const r = await api('POST', `/games/${id}/launch`, { mode });
+    const r = await api('POST', `/games/${id}/launch`, { mode, net });
     toast(`${gameById(id)?.name || 'Spiel'} startet mit ${r.dosbox} …`, 'ok');
     state.status.running = [...new Set([...state.status.running, id])];
     render();
@@ -339,6 +339,7 @@ function openDetail(id) {
           <button class="btn" id="dFolder">📁 Ordner</button>
           <button class="btn" id="dSaves" title="Spielstand-Zeitmaschine">⏳ Spielstände</button>
           <button class="btn" id="dDoc" title="Hilfe, wenn ein Spiel nicht richtig läuft">🩺 Doktor</button>
+          <button class="btn" id="dNet" title="Mit Freunden über Netzwerk oder Internet spielen (IPX)">🌐 Mehrspieler</button>
         </div>
         ${g.year && eraFor(g.year) && hasDefaultHardware(g) ? `<div class="suggest">
           <div><b>Passende Hardware für ${esc(g.year)}</b><span class="help">${esc(eraFor(g.year).name)}</span></div>
@@ -389,6 +390,7 @@ function openDetail(id) {
   $('#dEdit', box).onclick = () => openEditor(g);
   $('#dSaves', box).onclick = () => openSaves(id);
   $('#dDoc', box).onclick = () => openDoctor(id);
+  $('#dNet', box).onclick = () => openMultiplayer(id);
   loadShots(id, $('#dShots', box));
   $('#dEra', box)?.addEventListener('click', async () => {
     try { await api('PUT', `/games/${id}`, eraFor(g.year).values); toast('Hardware eingestellt', 'ok'); await reloadGames(); } catch (e) { fail(e); }
@@ -1204,6 +1206,79 @@ function openLightbox(id, shots, i) {
   document.addEventListener('keydown', key, true);
   show();
   document.body.append(lb);
+}
+
+/* ---------------------------------------------------------------- Mehrspieler (IPX) */
+function openMultiplayer(id) {
+  const g = gameById(id);
+  const last = restore('net_' + id) || '';
+  const box = modal(`
+    <div class="m-head"><h2>🌐 Mehrspieler – ${esc(g.name)}</h2><button class="x" data-close>×</button></div>
+    <div class="tabs"><button class="tab active" data-t="host">Spiel hosten</button><button class="tab" data-t="join">Beitreten</button><button class="tab" data-t="help">So funktioniert's</button></div>
+    <div class="m-body">
+      <div data-p="host">
+        <p class="help">Du startest den Mehrspieler-Server. Deine Mitspieler verbinden sich mit deiner Adresse. Danach wählt ihr im Spiel den Netzwerk-Modus <b>IPX</b>.</p>
+        <div class="box">
+          <h3>Deine Adresse für Mitspieler</h3>
+          <div id="mpAddr"><div class="spinner" style="margin:10px auto"></div></div>
+        </div>
+        <div class="field" style="max-width:200px"><label>Port (UDP)</label><input class="input" id="mpHostPort" type="number" min="1" max="65535" value="213"></div>
+        <p class="help">Für das Internet muss in deinem Router der <b>UDP-Port</b> an diesen PC weitergeleitet sein („Portfreigabe“). Im selben Heimnetz geht es ohne.</p>
+      </div>
+      <div data-p="join" style="display:none">
+        <p class="help">Gib die Adresse ein, die dir der Host genannt hat. Danach im Spiel den Netzwerk-Modus <b>IPX</b> wählen.</p>
+        <div class="form">
+          <div class="field"><label>Adresse des Hosts</label><input class="input" id="mpAddrIn" value="${esc(last.split(':')[0] || '')}" placeholder="z. B. 84.123.45.67 oder 192.168.1.20" spellcheck="false"></div>
+          <div class="field"><label>Port (UDP)</label><input class="input" id="mpJoinPort" type="number" min="1" max="65535" value="${esc(last.split(':')[1] || '213')}"></div>
+        </div>
+      </div>
+      <div data-p="help" style="display:none" class="help">
+        <p>Viele DOS-Spiele der 90er – z. B. Doom, Duke Nukem 3D, Warcraft II, Command &amp; Conquer, Descent – unterstützen Netzwerkspiele über <b>IPX</b>.
+        DOSBox kann dieses alte Netzwerk über das Internet „tunneln“. Der Launcher richtet das automatisch ein.</p>
+        <ol>
+          <li>Einer klickt <b>„Spiel hosten“</b> und schickt seine Adresse an die anderen.</li>
+          <li>Die anderen wählen <b>„Beitreten“</b> und geben die Adresse ein. Alle brauchen dasselbe Spiel in derselben Version.</li>
+          <li>Im Spiel den Mehrspieler-Modus mit <b>IPX</b> bzw. „Network“ wählen (bei Doom z. B. über <code>SETUP.EXE</code> → Network game).</li>
+        </ol>
+        <p>Klappt es übers Internet nicht, liegt es fast immer an der fehlenden Portfreigabe beim Host. Alternativ funktioniert ein virtuelles Netzwerk wie ZeroTier oder Tailscale – dann einfach die dort angezeigte Adresse verwenden.</p>
+      </div>
+    </div>
+    <div class="m-foot"><button class="btn left" id="mpBack">← Zurück zum Spiel</button>
+      <label class="check" style="font-size:13px"><input type="checkbox" id="mpSetup" ${g.setup_exe ? '' : 'disabled'}> Setup starten statt Spiel</label>
+      <button class="btn primary" id="mpGo">Server starten &amp; spielen</button></div>`, 'wide');
+  let tab = 'host';
+  $$('.tab', box).forEach((t) => (t.onclick = () => {
+    tab = t.dataset.t;
+    $$('.tab', box).forEach((x) => x.classList.toggle('active', x === t));
+    $$('[data-p]', box).forEach((p) => (p.style.display = p.dataset.p === tab ? '' : 'none'));
+    $('#mpGo', box).textContent = tab === 'join' ? 'Verbinden & spielen' : 'Server starten & spielen';
+    $('#mpGo', box).style.visibility = tab === 'help' ? 'hidden' : '';
+  }));
+  $('#mpBack', box).onclick = () => openDetail(id);
+  invoke('my_addresses').then((a) => {
+    const port = () => $('#mpHostPort', box).value || 213;
+    const line = (label, ip, note) => ip ? `<div class="mp-addr"><span class="help">${label}</span><code>${esc(ip)}</code><span class="help">${note}</span><button class="btn ghost" data-copy="${esc(ip)}">Kopieren</button></div>` : '';
+    $('#mpAddr', box).innerHTML = (line('Internet', a.public, 'für Freunde außerhalb') + line('Heimnetz', a.local, 'für Mitspieler im selben WLAN/LAN')) || '<p class="bad">Adresse konnte nicht ermittelt werden.</p>';
+    $$('[data-copy]', box).forEach((b) => (b.onclick = async () => {
+      const text = `${b.dataset.copy} (Port ${port()})`;
+      try { await navigator.clipboard.writeText(text); toast('Adresse kopiert: ' + text, 'ok'); } catch { toast(text); }
+    }));
+  });
+  $('#mpGo', box).onclick = () => {
+    const setup = $('#mpSetup', box).checked;
+    let net;
+    if (tab === 'join') {
+      const address = $('#mpAddrIn', box).value.trim().replace(/:\d+$/, '');
+      const port = Number($('#mpJoinPort', box).value) || 213;
+      if (!address) return toast('Bitte die Adresse des Hosts eingeben.', 'error');
+      save('net_' + id, `${address}:${port}`);
+      net = { role: 'join', address, port };
+    } else {
+      net = { role: 'host', address: '', port: Number($('#mpHostPort', box).value) || 213 };
+    }
+    closeModal();
+    launch(id, setup ? 'setup' : 'play', net);
+  };
 }
 
 /* ---------------------------------------------------------------- Spiele-Doktor */

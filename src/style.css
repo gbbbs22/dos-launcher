@@ -466,3 +466,8 @@ body.in-couch { overflow: hidden; }
 .c-foot .c-keys { margin-left: auto; }
 .pad { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; font-size: 13px; margin-right: 6px; color: #fff; }
 .pad.a { background: #16a34a; } .pad.b { background: #dc2626; } .pad.x { background: #2563eb; } .pad.y { background: #ca8a04; }
+
+/* Mehrspieler */
+.mp-addr { display: grid; grid-template-columns: 80px auto 1fr auto; gap: 10px; align-items: center; padding: 4px 0; }
+.mp-addr code { font-size: 16px; padding: 4px 10px; color: var(--accent); }
+.m-body ol { padding-left: 20px; line-height: 1.7; }

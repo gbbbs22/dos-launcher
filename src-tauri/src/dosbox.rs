@@ -173,11 +173,40 @@ pub fn running_ids(running: &Running) -> Vec<String> {
 }
 
 /// Startet DOSBox. `on_exit` wird aufgerufen, wenn DOSBox beendet wurde.
+/// Mehrspieler über IPX: Spiel hosten oder einem Host beitreten
+#[derive(serde::Deserialize, Clone, Debug)]
+pub struct Net {
+    pub role: String,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub port: u16,
+}
+
+impl Net {
+    /// DOSBox-Befehl für die Autoexec
+    fn command(&self) -> Result<String, String> {
+        let port = if self.port == 0 { 213 } else { self.port };
+        match self.role.as_str() {
+            "host" => Ok(format!("ipxnet startserver {port}")),
+            "join" => {
+                let a = self.address.trim();
+                if a.is_empty() || a.len() > 253 || !a.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+                    return Err("Bitte eine gültige Adresse eingeben (IP-Adresse oder Hostname, ohne Port).".into());
+                }
+                Ok(format!("ipxnet connect {a} {port}"))
+            }
+            _ => Err("Unbekannte Mehrspieler-Rolle".into()),
+        }
+    }
+}
+
 pub fn launch(
     store: &Arc<Store>,
     running: &Running,
     id: &str,
     mode: &str,
+    net: Option<Net>,
     on_exit: impl Fn() + Send + 'static,
 ) -> Result<String, String> {
     let settings = store.settings();
@@ -212,6 +241,11 @@ pub fn launch(
     let cap_dir = captures_dir(store, &game);
     let _ = fs::create_dir_all(&cap_dir);
     game_conf.captures = cap_dir.to_string_lossy().to_string();
+    if let Some(n) = &net {
+        game_conf.opts.insert("ipx.ipx".into(), "true".into());
+        let cmd = n.command()?;
+        game_conf.autoexec_before = if game_conf.autoexec_before.trim().is_empty() { cmd } else { format!("{cmd}\n{}", game_conf.autoexec_before) };
+    }
     fs::write(&conf, build_conf(&game_conf, mode, &inst.variant))
         .map_err(|e| format!("Konfiguration konnte nicht geschrieben werden: {e}"))?;
 
@@ -324,5 +358,19 @@ pub fn stop(running: &Running, id: &str) -> Result<(), String> {
     match child {
         Some(c) => c.lock().map_err(|_| "Fehler".to_string())?.kill().map_err(|e| e.to_string()),
         None => Err("Das Spiel läuft nicht.".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Net;
+    #[test]
+    fn ipx_befehle() {
+        let host = Net { role: "host".into(), address: String::new(), port: 0 };
+        assert_eq!(host.command().unwrap(), "ipxnet startserver 213");
+        let join = Net { role: "join".into(), address: "192.168.1.20".into(), port: 2130 };
+        assert_eq!(join.command().unwrap(), "ipxnet connect 192.168.1.20 2130");
+        let bad = Net { role: "join".into(), address: "1.2.3.4\nmount x c:\\".into(), port: 213 };
+        assert!(bad.command().is_err());
     }
 }

@@ -157,9 +157,9 @@ fn get_conf(state: State<AppState>, id: String, mode: String) -> Res<String> {
 // Starten / Beenden
 // ---------------------------------------------------------------------------
 #[tauri::command]
-fn launch_game(app: AppHandle, state: State<AppState>, id: String, mode: String) -> Res<String> {
+fn launch_game(app: AppHandle, state: State<AppState>, id: String, mode: String, net: Option<dosbox::Net>) -> Res<String> {
     let app2 = app.clone();
-    let name = dosbox::launch(&state.store, &state.running, &id, &mode, move || notify(&app2))?;
+    let name = dosbox::launch(&state.store, &state.running, &id, &mode, net, move || notify(&app2))?;
     notify(&app);
     Ok(name)
 }
@@ -358,6 +358,34 @@ async fn scrape_details(state: State<'_, AppState>, source: String, gameref: Str
     tauri::async_runtime::spawn_blocking(move || scrape::details(&source, &st.store.settings(), &gameref))
         .await
         .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------------------
+// Mehrspieler: eigene Adressen anzeigen
+// ---------------------------------------------------------------------------
+#[tauri::command]
+async fn my_addresses() -> Value {
+    tauri::async_runtime::spawn_blocking(|| {
+        // Lokale Adresse: Route ins Internet bestimmen (es werden keine Daten gesendet)
+        let local = std::net::UdpSocket::bind("0.0.0.0:0")
+            .and_then(|s| s.connect("8.8.8.8:80").map(|_| s))
+            .and_then(|s| s.local_addr())
+            .map(|a| a.ip().to_string())
+            .ok();
+        // Öffentliche Adresse über einen einfachen Dienst
+        let public = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(6))
+            .build()
+            .get("https://api.ipify.org")
+            .call()
+            .ok()
+            .and_then(|r| r.into_string().ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| s.len() < 50 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '.' || c == ':'));
+        json!({ "local": local, "public": public })
+    })
+    .await
+    .unwrap_or(json!({}))
 }
 
 // ---------------------------------------------------------------------------
@@ -675,7 +703,7 @@ pub fn run() {
             app_version, check_update, install_update,
             dbgl_preview, dbgl_import,
             list_saves, save_now, restore_save, delete_save, open_saves_dir,
-            diagnose, list_captures, open_captures_dir, cover_from_capture
+            diagnose, list_captures, open_captures_dir, cover_from_capture, my_addresses
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten des DOS-Launchers");
