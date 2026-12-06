@@ -857,17 +857,20 @@ async function checkUpdate(manual = false) {
   if (manual) toast('Suche nach Updates …');
   try {
     const u = await invoke('check_update');
-    const b = $('#updateBanner');
+    const card = $('#updateCard');
+    $('#btnSettings').classList.toggle('has-update', !!u);
+    $('#btnSettings').title = u ? `Einstellungen – Update auf ${u.version} verfügbar` : 'Einstellungen';
     if (!u) {
-      b.classList.add('hidden');
+      card.classList.add('hidden');
       if (manual) toast('Du hast die neueste Version.', 'ok');
       return;
     }
-    b.innerHTML = `<b>Update verfügbar:</b> Version ${esc(u.version)}${u.notes ? ` – <span class="help">${esc(u.notes.split('\n')[0])}</span>` : ''}
-      <span class="spacer"></span><button class="btn primary" id="uInstall">Jetzt installieren</button><button class="btn ghost" id="uLater">Später</button>`;
-    b.classList.remove('hidden');
-    if (manual) { closeModal(); toast(`Update auf Version ${u.version} verfügbar`, 'ok'); }
-    $('#uLater').onclick = () => b.classList.add('hidden');
+    const note = (u.notes || '').split('\n')[0];
+    card.innerHTML = `<b>Update verfügbar: Version ${esc(u.version)}</b>
+      <span class="help" title="${esc(note)}">${esc(note) || 'Neue Version des DOS-Launchers'}</span>
+      <div class="row"><button class="btn primary" id="uInstall">Jetzt installieren</button><button class="btn ghost" id="uLater">Später</button></div>`;
+    card.classList.remove('hidden');
+    $('#uLater').onclick = () => card.classList.add('hidden');
     $('#uInstall').onclick = async () => {
       const btn = $('#uInstall');
       btn.disabled = true; btn.textContent = 'Wird geladen …';

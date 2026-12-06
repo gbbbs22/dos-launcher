@@ -305,5 +305,18 @@ select option { background: var(--panel); color: var(--text); }
 .detail .cover img { max-height: 70vh; object-fit: contain; }
 .detail .cover .ph { aspect-ratio: 3 / 4; }
 
-.banner.update { display: flex; align-items: center; gap: 10px; border-color: #4ade8066; background: #4ade8012; color: var(--text); }
-.banner.update .spacer { flex: 1; }
+/* Update-Hinweis: schwebt unten links, immer sichtbar – auch über offenen Dialogen */
+.update-card {
+  position: fixed; left: 20px; bottom: 20px; z-index: 70; width: 340px; max-width: calc(100vw - 40px);
+  background: var(--panel2); border: 1px solid var(--line); border-left: 4px solid var(--green);
+  border-radius: 10px; padding: 14px 16px; box-shadow: 0 14px 40px rgba(0,0,0,.6); animation: pop .2s ease;
+}
+.update-card b { display: block; font-size: 15px; margin-bottom: 2px; }
+.update-card .help { display: block; margin-bottom: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.update-card .row { display: flex; gap: 8px; }
+.update-card .row .btn.primary { flex: 1; }
+#btnSettings { position: relative; }
+#btnSettings.has-update::after {
+  content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--green); box-shadow: 0 0 0 2px var(--bg);
+}
