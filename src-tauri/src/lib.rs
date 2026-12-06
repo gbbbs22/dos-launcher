@@ -6,6 +6,7 @@ mod dbgl;
 mod doctor;
 mod dosbox;
 mod model;
+mod pack;
 mod saves;
 mod scan;
 mod scrape;
@@ -326,6 +327,7 @@ async fn pick(app: AppHandle, kind: String, start: String) -> Res<String> {
             "image" => d.add_filter("CD-/Disketten-Images", &["iso", "ISO", "cue", "CUE", "img", "IMG", "ima", "IMA"]).add_filter("Alle Dateien", &all).blocking_pick_file(),
             "dosbox" if cfg!(windows) => d.add_filter("Programme", &["exe"]).blocking_pick_file(),
             "cover" => d.add_filter("Bilder", &["png", "jpg", "jpeg", "webp", "gif"]).blocking_pick_file(),
+            "zip" => d.add_filter("Gamepack (ZIP)", &["zip", "ZIP"]).blocking_pick_file(),
             _ => d.blocking_pick_file(),
         };
         Ok(picked
@@ -359,6 +361,64 @@ async fn scrape_details(state: State<'_, AppState>, source: String, gameref: Str
     tauri::async_runtime::spawn_blocking(move || scrape::details(&source, &st.store.settings(), &gameref))
         .await
         .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------------------
+// Gamepacks
+// ---------------------------------------------------------------------------
+#[tauri::command]
+async fn pick_save(app: AppHandle, name: String) -> Res<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = app.dialog().file().set_file_name(&name).add_filter("Gamepack (ZIP)", &["zip"]).blocking_save_file();
+        Ok(p.and_then(|p| p.into_path().ok()).map(|p: PathBuf| p.to_string_lossy().to_string()).unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn export_pack(state: State<'_, AppState>, id: String, path: String, captures: bool) -> Res<usize> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let g = game_of(&st, &id)?;
+        let cover = (!g.cover.is_empty()).then(|| st.store.covers().join(&g.cover)).filter(|p| p.is_file());
+        let caps = captures.then(|| dosbox::captures_dir(&st.store, &g));
+        let mut target = PathBuf::from(path.trim());
+        if target.extension().is_none() {
+            target.set_extension("zip");
+        }
+        pack::export(&g, cover, caps, &target)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn import_pack(state: State<'_, AppState>, path: String, target: String) -> Res<Value> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = PathBuf::from(target.trim());
+        if !dir.is_dir() {
+            return Err("Zielordner nicht gefunden.".to_string());
+        }
+        let (mut g, cover) = pack::import(Path::new(path.trim()), &dir)?;
+        g.id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+        g.added = Some(now());
+        let id = g.id.clone();
+        st.store.with_games(|games| {
+            games.push(g);
+            Ok(())
+        })?;
+        if let Some(c) = cover {
+            if let Ok(d) = fs::read(&c) {
+                let _ = store_cover(&st, &id, d);
+            }
+        }
+        let g = game_of(&st, &id)?;
+        Ok(public(&st, &g))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 // ---------------------------------------------------------------------------
@@ -724,7 +784,8 @@ pub fn run() {
             dbgl_preview, dbgl_import,
             list_saves, save_now, restore_save, delete_save, open_saves_dir,
             diagnose, list_captures, open_captures_dir, cover_from_capture, my_addresses,
-            community_search, community_sanitize, community_info
+            community_search, community_sanitize, community_info,
+            pick_save, export_pack, import_pack
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten des DOS-Launchers");

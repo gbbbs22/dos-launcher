@@ -218,10 +218,12 @@ function render() {
       <p>Füge dein erstes DOS-Spiel hinzu oder lass einen Ordner mit Spielen durchsuchen.</p>
       <button class="btn primary" id="emptyAdd">+ Spiel hinzufügen</button>
       <button class="btn" id="emptyScan">Ordner scannen</button>
-      <button class="btn" id="emptyDbgl">Aus DBGL importieren</button>`;
+      <button class="btn" id="emptyDbgl">Aus DBGL importieren</button>
+      <button class="btn" id="emptyPack">Gamepack importieren</button>`;
     $('#emptyAdd').onclick = () => openEditor();
     $('#emptyScan').onclick = openScan;
     $('#emptyDbgl').onclick = openDbglImport;
+    $('#emptyPack').onclick = openImportPack;
     empty.classList.remove('hidden');
     return;
   }
@@ -341,6 +343,7 @@ function openDetail(id) {
           <button class="btn" id="dDoc" title="Hilfe, wenn ein Spiel nicht richtig läuft">🩺 Doktor</button>
           <button class="btn" id="dNet" title="Mit Freunden über Netzwerk oder Internet spielen (IPX)">🌐 Mehrspieler</button>
           <button class="btn" id="dComm" title="Erprobte Einstellungen anderer Spieler finden oder eigene teilen">👥 Community</button>
+          <button class="btn" id="dPack" title="Spiel samt Einstellungen als Gamepack (ZIP) sichern oder weitergeben">📦 Gamepack</button>
         </div>
         ${g.year && eraFor(g.year) && hasDefaultHardware(g) ? `<div class="suggest">
           <div><b>Passende Hardware für ${esc(g.year)}</b><span class="help">${esc(eraFor(g.year).name)}</span></div>
@@ -393,6 +396,7 @@ function openDetail(id) {
   $('#dDoc', box).onclick = () => openDoctor(id);
   $('#dNet', box).onclick = () => openMultiplayer(id);
   $('#dComm', box).onclick = () => openCommunity(id);
+  $('#dPack', box).onclick = () => openExportPack(id);
   loadShots(id, $('#dShots', box));
   $('#dEra', box)?.addEventListener('click', async () => {
     try { await api('PUT', `/games/${id}`, eraFor(g.year).values); toast('Hardware eingestellt', 'ok'); await reloadGames(); } catch (e) { fail(e); }
@@ -1079,6 +1083,11 @@ function openSettings() {
         <div id="tplList"></div>
       </div>
       <div class="box">
+        <h3>📦 Gamepacks</h3>
+        <p class="help">Ein Gamepack enthält ein Spiel mit allen Einstellungen und Bildern als ZIP-Datei. Exportieren kannst du es in der Spielansicht.</p>
+        <button class="btn" id="sPack">Gamepack importieren …</button>
+      </div>
+      <div class="box">
         <h3>Import aus DBGL</h3>
         <p class="help">Übernimmt deine Spiele aus dem DOSBox Game Launcher – mit Einstellungen, Infos, Statistik und Covern.</p>
         <button class="btn" id="sDbgl">DBGL-Sammlung importieren …</button>
@@ -1098,6 +1107,7 @@ function openSettings() {
   invoke('app_version').then((v) => ($('#sVer', box).textContent = v)).catch(() => {});
   $('#sUpd', box).onclick = () => checkUpdate(true);
   $('#sDbgl', box).onclick = openDbglImport;
+  $('#sPack', box).onclick = openImportPack;
   $('#sSavesPick', box).onclick = async () => {
     try { const { path } = await api('POST', '/pick', { kind: 'folder', start: $('#sSavesDir', box).value }); if (path) $('#sSavesDir', box).value = path; } catch (e) { fail(e); }
   };
@@ -1208,6 +1218,60 @@ function openLightbox(id, shots, i) {
   document.addEventListener('keydown', key, true);
   show();
   document.body.append(lb);
+}
+
+/* ---------------------------------------------------------------- Gamepacks */
+function openExportPack(id) {
+  const g = gameById(id);
+  const box = modal(`
+    <div class="m-head"><h2>📦 Gamepack – ${esc(g.name)}</h2><button class="x" data-close>×</button></div>
+    <div class="m-body">
+      <p class="help">Packt das Spiel mit allen Einstellungen, Laufwerken, CD-Images und dem Cover in eine einzige ZIP-Datei – ideal als Sicherung oder für einen anderen PC.
+      Mit „Gamepack importieren“ (⚙ Einstellungen) ist es dort sofort spielbereit.</p>
+      <label class="check"><input type="checkbox" id="pkCaps" checked> Screenshots und Scans mitnehmen</label>
+      <p class="help">Spielzeit und Statistik werden nicht mitgenommen. Bitte gib Gamepacks nur weiter, wenn du das darfst (z. B. Freeware) – kommerzielle Spiele nur als eigene Sicherung.</p>
+      <div id="pkOut"></div>
+    </div>
+    <div class="m-foot"><button class="btn left" id="pkBack">← Zurück zum Spiel</button><button class="btn primary" id="pkGo">Speichern unter …</button></div>`, 'narrow');
+  $('#pkBack', box).onclick = () => openDetail(id);
+  $('#pkGo', box).onclick = async () => {
+    const btn = $('#pkGo', box);
+    try {
+      const path = await invoke('pick_save', { name: g.name.replace(/[^\p{L}\p{N} ._()-]/gu, '_') + '.zip' });
+      if (!path) return;
+      btn.disabled = true; btn.textContent = 'Packe …';
+      $('#pkOut', box).innerHTML = '<div class="spinner"></div><p class="help" style="text-align:center">Je nach Größe des Spiels kann das etwas dauern.</p>';
+      const n = await invoke('export_pack', { id, path, captures: $('#pkCaps', box).checked });
+      $('#pkOut', box).innerHTML = `<div class="box"><h3>✓ Gamepack gespeichert</h3><p class="help">${n} Dateien · ${esc(path)}</p></div>`;
+      btn.textContent = 'Fertig';
+    } catch (e) { $('#pkOut', box).innerHTML = `<p class="bad">${esc(String(e))}</p>`; btn.disabled = false; btn.textContent = 'Speichern unter …'; }
+  };
+}
+
+function openImportPack() {
+  const box = modal(`
+    <div class="m-head"><h2>📦 Gamepack importieren</h2><button class="x" data-close>×</button></div>
+    <div class="m-body">
+      <div class="field"><label>Gamepack (ZIP-Datei)</label><div class="path-row"><input class="input" id="ipFile" spellcheck="false"><button class="btn" id="ipFilePick">…</button></div></div>
+      <div class="field" style="margin-top:12px"><label>Spiele-Ordner, in den entpackt wird</label><div class="path-row"><input class="input" id="ipDir" value="${esc(restore('packDir') || '')}" spellcheck="false"><button class="btn" id="ipDirPick">…</button></div>
+        <div class="hint">Das Spiel landet dort in einem eigenen Unterordner. Vorhandenes wird nicht überschrieben.</div></div>
+      <div id="ipOut" style="margin-top:12px"></div>
+    </div>
+    <div class="m-foot"><button class="btn left" data-close>Schließen</button><button class="btn primary" id="ipGo">Importieren</button></div>`, 'narrow');
+  $('#ipFilePick', box).onclick = async () => { try { const { path } = await api('POST', '/pick', { kind: 'zip', start: '' }); if (path) $('#ipFile', box).value = path; } catch (e) { fail(e); } };
+  $('#ipDirPick', box).onclick = async () => { try { const { path } = await api('POST', '/pick', { kind: 'folder', start: $('#ipDir', box).value }); if (path) $('#ipDir', box).value = path; } catch (e) { fail(e); } };
+  $('#ipGo', box).onclick = async () => {
+    const btn = $('#ipGo', box);
+    btn.disabled = true; btn.textContent = 'Entpacke …';
+    $('#ipOut', box).innerHTML = '<div class="spinner"></div>';
+    try {
+      const g = await invoke('import_pack', { path: $('#ipFile', box).value, target: $('#ipDir', box).value });
+      save('packDir', $('#ipDir', box).value);
+      await reloadGames();
+      toast(`„${g.name}“ importiert`, 'ok');
+      openDetail(g.id);
+    } catch (e) { $('#ipOut', box).innerHTML = `<p class="bad">${esc(String(e))}</p>`; btn.disabled = false; btn.textContent = 'Importieren'; }
+  };
 }
 
 /* ---------------------------------------------------------------- Community-Konfigurationen */

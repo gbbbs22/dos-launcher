@@ -1,6 +1,6 @@
 [package]
 name = "dos-launcher"
-version = "0.11.0"
+version = "1.0.0"
 description = "Modernes Frontend für DOSBox"
 authors = ["DOS-Launcher"]
 license = "MIT"
@@ -25,6 +25,7 @@ ureq = { version = "2", features = ["json"] }
 base64 = "0.22"
 regex = "1"
 uuid = { version = "1", features = ["v4"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.release]
 codegen-units = 1
