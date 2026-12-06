@@ -1,0 +1,375 @@
+//! DOS-Launcher – Tauri-Anwendung. Die Oberfläche (src/) ruft die Befehle hier per `invoke` auf.
+
+mod conf;
+mod dosbox;
+mod model;
+mod scan;
+mod scrape;
+mod store;
+
+use base64::Engine;
+use dosbox::Running;
+use model::{apply_patch, clean_settings, Game, VARIANTS};
+use regex::Regex;
+use serde_json::{json, Map, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use store::{find, now, now_ms, Store};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+#[derive(Clone)]
+struct AppState {
+    store: Arc<Store>,
+    running: Running,
+}
+
+type Res<T> = Result<T, String>;
+
+fn obj(v: Value) -> Res<Map<String, Value>> {
+    match v {
+        Value::Object(m) => Ok(m),
+        _ => Err("Ungültige Daten".into()),
+    }
+}
+
+fn public(st: &AppState, g: &Game) -> Value {
+    let mut v = serde_json::to_value(g).unwrap_or(json!({}));
+    v["running"] = json!(dosbox::is_running(&st.running, &g.id));
+    v
+}
+
+fn notify(app: &AppHandle) {
+    let _ = app.emit("status-changed", ());
+}
+
+// ---------------------------------------------------------------------------
+// Spiele
+// ---------------------------------------------------------------------------
+#[tauri::command]
+fn list_games(state: State<AppState>) -> Vec<Value> {
+    state.store.games().iter().map(|g| public(&state, g)).collect()
+}
+
+#[tauri::command]
+fn create_game(state: State<AppState>, data: Value) -> Res<Value> {
+    let data = obj(data)?;
+    let mut g = Game::default();
+    apply_patch(&mut g, &data)?;
+    g.id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+    g.added = Some(now());
+    let g2 = g.clone();
+    state.store.with_games(|games| {
+        games.push(g);
+        Ok(())
+    })?;
+    Ok(public(&state, &g2))
+}
+
+#[tauri::command]
+fn update_game(state: State<AppState>, id: String, data: Value) -> Res<Value> {
+    let data = obj(data)?;
+    let g = state.store.with_games(|games| {
+        let g = find(games, &id)?;
+        let mut copy = g.clone();
+        apply_patch(&mut copy, &data)?;
+        *g = copy.clone();
+        Ok(copy)
+    })?;
+    Ok(public(&state, &g))
+}
+
+#[tauri::command]
+fn delete_game(state: State<AppState>, id: String) -> Res<()> {
+    let g = state.store.with_games(|games| {
+        let pos = games.iter().position(|g| g.id == id).ok_or("Spiel nicht gefunden")?;
+        Ok(games.remove(pos))
+    })?;
+    if !g.cover.is_empty() {
+        let _ = fs::remove_file(state.store.covers().join(&g.cover));
+    }
+    for mode in ["play", "setup", "dos"] {
+        let _ = fs::remove_file(state.store.confs().join(format!("{id}-{mode}.conf")));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_conf(state: State<AppState>, id: String, mode: String) -> Res<String> {
+    let g = state.store.games().into_iter().find(|g| g.id == id).ok_or("Spiel nicht gefunden")?;
+    let variant = dosbox::resolve_install(&state.store.settings(), &g.dosbox)
+        .map(|i| i.variant)
+        .unwrap_or_else(|_| "staging".into());
+    Ok(conf::build_conf(&g, &mode, &variant))
+}
+
+// ---------------------------------------------------------------------------
+// Starten / Beenden
+// ---------------------------------------------------------------------------
+#[tauri::command]
+fn launch_game(app: AppHandle, state: State<AppState>, id: String, mode: String) -> Res<String> {
+    let app2 = app.clone();
+    let name = dosbox::launch(&state.store, &state.running, &id, &mode, move || notify(&app2))?;
+    notify(&app);
+    Ok(name)
+}
+
+#[tauri::command]
+fn stop_game(state: State<AppState>, id: String) -> Res<()> {
+    dosbox::stop(&state.running, &id)
+}
+
+#[tauri::command]
+fn open_game_folder(app: AppHandle, state: State<AppState>, id: String) -> Res<()> {
+    let g = state.store.games().into_iter().find(|g| g.id == id).ok_or("Spiel nicht gefunden")?;
+    if g.folder.is_empty() || !Path::new(&g.folder).is_dir() {
+        return Err("Ordner nicht gefunden.".into());
+    }
+    app.opener().open_path(g.folder, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_data_dir(app: AppHandle, state: State<AppState>) -> Res<()> {
+    app.opener()
+        .open_path(state.store.dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_url(app: AppHandle, url: String) -> Res<()> {
+    if !url.starts_with("https://") {
+        return Err("Nur https-Adressen werden geöffnet.".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Cover
+// ---------------------------------------------------------------------------
+fn image_ext(d: &[u8]) -> Option<&'static str> {
+    if d.starts_with(b"\x89PNG") {
+        Some("png")
+    } else if d.starts_with(b"\xff\xd8") {
+        Some("jpg")
+    } else if d.starts_with(b"GIF87a") || d.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if d.len() > 12 && &d[..4] == b"RIFF" && &d[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+fn store_cover(st: &AppState, id: &str, data: Vec<u8>) -> Res<Value> {
+    let ext = image_ext(&data).ok_or("Das ist kein unterstütztes Bild (PNG, JPG, GIF, WebP).")?;
+    let name = format!("{id}-{}.{ext}", now_ms());
+    fs::write(st.store.covers().join(&name), &data).map_err(|e| e.to_string())?;
+    let (g, old) = st.store.with_games(|games| {
+        let g = find(games, id)?;
+        let old = std::mem::replace(&mut g.cover, name.clone());
+        Ok((g.clone(), old))
+    })?;
+    if !old.is_empty() && old != name {
+        let _ = fs::remove_file(st.store.covers().join(old));
+    }
+    Ok(public(st, &g))
+}
+
+#[tauri::command]
+async fn set_cover(state: State<'_, AppState>, id: String, body: Value) -> Res<Value> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let data = if let Some(url) = body["url"].as_str().filter(|u| !u.is_empty()) {
+            let d = scrape::download_image(url).map_err(|e| {
+                format!("{e} – Tipp: Bild speichern (Rechtsklick → „Bild speichern unter“) und die Datei hierher ziehen.")
+            })?;
+            if image_ext(&d).is_none() {
+                return Err("Unter dieser Adresse liegt kein Bild, sondern eine Webseite. Tipp: Das Cover auf MobyGames \
+                            erst anklicken, damit es groß angezeigt wird, und dann dieses große Bild ziehen."
+                    .to_string());
+            }
+            d
+        } else if let Some(b64) = body["data"].as_str() {
+            let raw = b64.split_once(";base64,").map(|x| x.1).unwrap_or(b64);
+            base64::engine::general_purpose::STANDARD.decode(raw.trim()).map_err(|_| "Bilddaten ungültig.")?
+        } else if let Some(p) = body["path"].as_str() {
+            let meta = fs::metadata(p).map_err(|_| "Bilddatei nicht gefunden.")?;
+            if meta.len() > scrape::MAX_IMAGE {
+                return Err("Bild ist zu groß (max. 20 MB).".into());
+            }
+            fs::read(p).map_err(|e| e.to_string())?
+        } else {
+            return Err("Kein Bild angegeben.".into());
+        };
+        store_cover(&st, &id, data)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn remove_cover(state: State<AppState>, id: String) -> Res<Value> {
+    let (g, old) = state.store.with_games(|games| {
+        let g = find(games, &id)?;
+        let old = std::mem::take(&mut g.cover);
+        Ok((g.clone(), old))
+    })?;
+    if !old.is_empty() {
+        let _ = fs::remove_file(state.store.covers().join(old));
+    }
+    Ok(public(&state, &g))
+}
+
+// ---------------------------------------------------------------------------
+// Einstellungen & Status
+// ---------------------------------------------------------------------------
+fn settings_json(st: &AppState) -> Value {
+    let mut v = serde_json::to_value(st.store.settings()).unwrap_or(json!({}));
+    v["variants"] = json!(VARIANTS.iter().map(|(k, n)| (k.to_string(), json!(n))).collect::<Map<_, _>>());
+    v["data_dir"] = json!(st.store.dir.to_string_lossy());
+    v
+}
+
+#[tauri::command]
+fn get_settings(state: State<AppState>) -> Value {
+    settings_json(&state)
+}
+
+#[tauri::command]
+fn save_settings(state: State<AppState>, data: Value) -> Res<Value> {
+    let s = clean_settings(&obj(data)?, &state.store.settings());
+    state.store.save_settings(&s)?;
+    Ok(settings_json(&state))
+}
+
+#[tauri::command]
+fn detect_installs() -> Vec<model::Install> {
+    dosbox::detect_installs()
+}
+
+#[tauri::command]
+fn get_status(state: State<AppState>) -> Value {
+    let s = state.store.settings();
+    json!({
+        "running": dosbox::running_ids(&state.running),
+        "dosbox_ok": s.installs.iter().any(|i| dosbox::install_exists(&i.path)),
+        "scrapers": scrape::available(&s),
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Dateiauswahl, Scan, Online-Suche
+// ---------------------------------------------------------------------------
+#[tauri::command]
+async fn pick(app: AppHandle, kind: String, start: String) -> Res<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut d = app.dialog().file();
+        if !start.is_empty() && Path::new(&start).is_dir() {
+            d = d.set_directory(&start);
+        }
+        let all = ["*"];
+        let picked = match kind.as_str() {
+            "folder" => d.blocking_pick_folder(),
+            "exe" => d.add_filter("DOS-Programme", &["exe", "EXE", "com", "COM", "bat", "BAT"]).add_filter("Alle Dateien", &all).blocking_pick_file(),
+            "image" => d.add_filter("CD-/Disketten-Images", &["iso", "ISO", "cue", "CUE", "img", "IMG", "ima", "IMA"]).add_filter("Alle Dateien", &all).blocking_pick_file(),
+            "dosbox" if cfg!(windows) => d.add_filter("Programme", &["exe"]).blocking_pick_file(),
+            "cover" => d.add_filter("Bilder", &["png", "jpg", "jpeg", "webp", "gif"]).blocking_pick_file(),
+            _ => d.blocking_pick_file(),
+        };
+        Ok(picked
+            .and_then(|p| p.into_path().ok())
+            .map(|p: PathBuf| p.to_string_lossy().to_string())
+            .unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn scan_folder(state: State<'_, AppState>, folder: String) -> Res<Vec<String>> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || scan::scan_folder(&st.store, folder.trim()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn scrape_search(state: State<'_, AppState>, source: String, query: String) -> Res<Vec<scrape::Hit>> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || scrape::search(&source, &st.store.settings(), &query))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn scrape_details(state: State<'_, AppState>, source: String, gameref: String) -> Res<scrape::Details> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || scrape::details(&source, &st.store.settings(), &gameref))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------------------
+// Start
+// ---------------------------------------------------------------------------
+/// Datenordner: neben der .exe, wenn dort eine Datei „portable.txt“ liegt – sonst im Benutzerprofil.
+fn data_dir(app: &AppHandle) -> PathBuf {
+    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+        if dir.join("portable.txt").exists() {
+            return dir.join("data");
+        }
+    }
+    app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("data"))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let cover_name = Regex::new(r"^[\w-]+\.(png|jpg|gif|webp)$").unwrap();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        // Cover-Bilder aus dem Datenordner: cover://localhost/<datei> (Windows: http://cover.localhost/<datei>)
+        .register_uri_scheme_protocol("cover", move |ctx, req| {
+            let name = req.uri().path().trim_start_matches('/').to_string();
+            let file = ctx
+                .app_handle()
+                .try_state::<AppState>()
+                .filter(|_| cover_name.is_match(&name))
+                .and_then(|st| fs::read(st.store.covers().join(&name)).ok());
+            match file {
+                Some(bytes) => {
+                    let mime = match name.rsplit('.').next() {
+                        Some("png") => "image/png",
+                        Some("gif") => "image/gif",
+                        Some("webp") => "image/webp",
+                        _ => "image/jpeg",
+                    };
+                    tauri::http::Response::builder()
+                        .header("Content-Type", mime)
+                        .header("Cache-Control", "max-age=31536000, immutable")
+                        .body(bytes)
+                        .unwrap()
+                }
+                None => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap(),
+            }
+        })
+        .setup(|app| {
+            let dir = data_dir(app.handle());
+            let store = Store::new(dir.clone())
+                .map_err(|e| format!("Datenordner {} konnte nicht angelegt werden: {e}", dir.display()))?;
+            store.settings(); // legt beim ersten Start die Einstellungen an und sucht DOSBox
+            app.manage(AppState { store: Arc::new(store), running: Default::default() });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_games, create_game, update_game, delete_game, get_conf,
+            launch_game, stop_game, open_game_folder, open_data_dir, open_url,
+            set_cover, remove_cover,
+            get_settings, save_settings, detect_installs, get_status,
+            pick, scan_folder, scrape_search, scrape_details
+        ])
+        .run(tauri::generate_context!())
+        .expect("Fehler beim Starten des DOS-Launchers");
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DOS-Launcher",
+  "version": "0.2.0",
+  "identifier": "dev.doslauncher.app",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "DOS-Launcher",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 760,
+        "minHeight": 520,
+        "dragDropEnabled": false,
+        "backgroundColor": "#0d0f13"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob: https: http://cover.localhost cover:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "shortDescription": "Modernes Frontend für DOSBox",
+    "longDescription": "Verwalte und starte deine DOS-Spiele mit DOSBox Staging, DOSBox-X oder DOSBox – mit Cover-Galerie, Konfiguration pro Spiel und Spielzeit.",
+    "category": "Game",
+    "windows": {
+      "nsis": { "languages": ["German", "English"], "displayLanguageSelector": false }
+    }
+  }
+}

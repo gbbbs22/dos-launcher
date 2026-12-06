@@ -1,0 +1,74 @@
+# DOS-Launcher
+
+Ein modernes Frontend für **DOSBox Staging, DOSBox-X und DOSBox** – inspiriert von DBGL.
+Verwalte deine DOS-Spiele in einer Cover-Galerie, stelle jedes Spiel einzeln ein und starte es mit einem Klick.
+
+![Version](https://img.shields.io/badge/version-0.2.0-f5b83d) ![Windows](https://img.shields.io/badge/Windows-10%2F11-blue)
+
+## Funktionen
+
+- **Cover-Galerie** mit Suche, Filtern (Favoriten, zuletzt gespielt, nie gespielt, Genre) und Sortierung
+- **Mehrere DOSBox-Versionen** nebeneinander – Standard-Version plus Auswahl pro Spiel; die `.conf` wird passend zur Variante geschrieben
+- **Einstellungen pro Spiel**: Grafikkarte, CPU-Zyklen, Speicher, Soundkarte, Gravis Ultrasound, MIDI, CD-/Disketten-Images, Autoexec, freie `.conf`-Zeilen
+- **Starten** als Spiel, Setup oder DOS-Eingabe; laufende Spiele beenden
+- **Spielzeit**, Anzahl der Starts, zuletzt gespielt
+- **Cover von MobyGames** per Klick und Hineinziehen, eigene Bilder per Drag & Drop
+- **Automatische Suche** (optional) über IGDB oder die MobyGames-API
+- **Ordner scannen**: legt alle Spiele eines Ordners automatisch an
+
+## Installation (Windows)
+
+1. Unter **Releases** die Datei `DOS-Launcher_x.y.z_x64-setup.exe` herunterladen und ausführen.
+2. Windows zeigt eventuell „Der Computer wurde durch Windows geschützt“ – das liegt daran, dass das
+   Programm (noch) nicht digital signiert ist. Auf **Weitere Informationen → Trotzdem ausführen** klicken.
+3. DOSBox installieren, falls noch nicht vorhanden – z. B. [DOSBox Staging](https://www.dosbox-staging.org/).
+
+Der Launcher sucht beim ersten Start automatisch nach installierten DOSBox-Versionen.
+
+### Portable Nutzung
+
+Liegt neben `dos-launcher.exe` eine leere Datei **`portable.txt`**, speichert der Launcher alle Daten
+im Unterordner `data` neben dem Programm – praktisch für USB-Sticks.
+Sonst liegen die Daten unter `%APPDATA%\dev.doslauncher.app` (in den Einstellungen mit „Öffnen“ erreichbar).
+
+## Cover von MobyGames
+
+1. Spiel öffnen → **🔍 Cover & Infos** → **MobyGames öffnen ↗**
+2. Im Browser das Spiel und unter *Covers* das gewünschte Bild öffnen (groß anzeigen lassen)
+3. Bild ins Launcher-Fenster ziehen – oder direkt auf das Cover in der Spielansicht.
+
+## Entwicklung
+
+Aufbau:
+
+```
+src/              Oberfläche (HTML, CSS, JavaScript – kein Build-Schritt nötig)
+src-tauri/        Programm-Kern in Rust (Tauri 2)
+  src/lib.rs      Befehle, die die Oberfläche aufruft
+  src/dosbox.rs   DOSBox finden, starten, beenden, Spielzeit
+  src/conf.rs     .conf-Erzeugung je DOSBox-Variante
+  src/scan.rs     Ordner scannen
+  src/scrape.rs   IGDB / MobyGames-API, Bild-Download
+  src/model.rs    Datenmodell und Prüfungen
+  src/store.rs    Speichern als JSON
+.github/workflows Automatischer Windows-Build
+```
+
+Lokal bauen – benötigt [Rust](https://rustup.rs/), [Node.js](https://nodejs.org/) und unter Windows die
+„Desktop development with C++“-Build-Tools von Visual Studio:
+
+```
+npm install
+npm run dev      # startet das Programm im Entwicklungsmodus
+npm run build    # erzeugt den Installer in src-tauri/target/release/bundle/
+```
+
+### Automatischer Build über GitHub
+
+Bei jedem Push auf `main` baut GitHub den Windows-Installer (Reiter **Actions** → Lauf → **Artifacts**).
+Für eine Veröffentlichung einen Tag setzen, z. B. `v0.2.0` – dann entsteht unter **Releases** ein Entwurf,
+den man nur noch veröffentlichen muss.
+
+## Lizenz
+
+MIT – siehe [LICENSE](LICENSE).

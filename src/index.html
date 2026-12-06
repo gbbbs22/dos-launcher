@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DOS-Launcher</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-prompt">C:\&gt;</span>DOS&#8209;LAUNCHER<span class="cursor">_</span></div>
+    <div class="search-wrap">
+      <input id="search" type="search" placeholder="Spiele durchsuchen …" autocomplete="off">
+    </div>
+    <div class="spacer"></div>
+    <button id="btnScan" class="btn ghost">Ordner scannen</button>
+    <button id="btnAdd" class="btn primary">+ Spiel hinzufügen</button>
+    <button id="btnSettings" class="btn icon" title="Einstellungen">⚙</button>
+  </header>
+
+  <nav class="filterbar">
+    <div class="chips" id="chips">
+      <button class="chip active" data-filter="all">Alle</button>
+      <button class="chip" data-filter="fav">★ Favoriten</button>
+      <button class="chip" data-filter="recent">Zuletzt gespielt</button>
+      <button class="chip" data-filter="never">Nie gespielt</button>
+    </div>
+    <select id="genre" class="select"><option value="">Alle Genres</option></select>
+    <select id="sort" class="select">
+      <option value="name">Name A–Z</option>
+      <option value="recent">Zuletzt gespielt</option>
+      <option value="playtime">Meiste Spielzeit</option>
+      <option value="year">Erscheinungsjahr</option>
+      <option value="added">Zuletzt hinzugefügt</option>
+    </select>
+    <div class="size-wrap" title="Cover-Größe">
+      <span>▫</span><input id="size" type="range" min="130" max="260" value="180"><span>◻</span>
+    </div>
+    <span id="count" class="count"></span>
+  </nav>
+
+  <div id="banner" class="banner hidden"></div>
+
+  <main>
+    <div id="grid" class="grid"></div>
+    <div id="empty" class="empty hidden"></div>
+  </main>
+
+  <div id="modal" class="modal hidden" aria-modal="true" role="dialog">
+    <div class="modal-box" id="modalBox"></div>
+  </div>
+  <div id="toasts" class="toasts"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
