@@ -2,6 +2,7 @@
 
 mod conf;
 mod dbgl;
+mod doctor;
 mod dosbox;
 mod model;
 mod saves;
@@ -360,6 +361,57 @@ async fn scrape_details(state: State<'_, AppState>, source: String, gameref: Str
 }
 
 // ---------------------------------------------------------------------------
+// Spiele-Doktor & Screenshots
+// ---------------------------------------------------------------------------
+#[tauri::command]
+fn diagnose(state: State<AppState>, id: String) -> Res<doctor::Report> {
+    let g = game_of(&state, &id)?;
+    Ok(doctor::diagnose(&state.store.dir.join("logs"), &g))
+}
+
+const SHOT_EXT: [&str; 5] = ["png", "jpg", "jpeg", "gif", "bmp"];
+
+#[tauri::command]
+fn list_captures(state: State<AppState>, id: String) -> Res<Vec<Value>> {
+    let g = game_of(&state, &id)?;
+    let dir = dosbox::captures_dir(&state.store, &g);
+    let mut v: Vec<(String, u64, i64)> = fs::read_dir(&dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    let ext = Path::new(&name).extension()?.to_string_lossy().to_lowercase();
+                    let meta = e.metadata().ok()?;
+                    let mtime = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+                    (SHOT_EXT.contains(&ext.as_str()) && meta.is_file()).then_some((name, meta.len(), mtime))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    Ok(v.into_iter().map(|(name, size, mtime)| json!({"name": name, "size": size, "mtime": mtime})).collect())
+}
+
+#[tauri::command]
+fn open_captures_dir(app: AppHandle, state: State<AppState>, id: String) -> Res<()> {
+    let g = game_of(&state, &id)?;
+    let dir = dosbox::captures_dir(&state.store, &g);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    app.opener().open_path(dir.to_string_lossy().to_string(), None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Bild aus dem Bilderordner als Cover verwenden
+#[tauri::command]
+fn cover_from_capture(state: State<AppState>, id: String, name: String) -> Res<Value> {
+    let g = game_of(&state, &id)?;
+    if name.contains(['/', '\\']) || name.contains("..") {
+        return Err("Ungültiger Dateiname".into());
+    }
+    let data = fs::read(dosbox::captures_dir(&state.store, &g).join(&name)).map_err(|e| e.to_string())?;
+    store_cover(&state, &id, data)
+}
+
+// ---------------------------------------------------------------------------
 // Spielstand-Zeitmaschine
 // ---------------------------------------------------------------------------
 fn game_of(st: &AppState, id: &str) -> Res<Game> {
@@ -521,6 +573,24 @@ async fn install_update(app: AppHandle) -> Res<()> {
 // ---------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 /// Datenordner: neben der .exe, wenn dort eine Datei „portable.txt“ liegt – sonst im Benutzerprofil.
 fn data_dir(app: &AppHandle) -> PathBuf {
     if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
@@ -563,6 +633,31 @@ pub fn run() {
                 None => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap(),
             }
         })
+        // Bilder aus dem Bilderordner eines Spiels: shot://localhost/<spiel-id>/<datei>
+        .register_uri_scheme_protocol("shot", |ctx, req| {
+            let path = req.uri().path().trim_start_matches('/').to_string();
+            let decoded = percent_decode(&path);
+            let file = decoded.split_once('/').and_then(|(id, name)| {
+                if name.contains(['/', '\\']) || name.contains("..") || id.chars().any(|c| !c.is_ascii_alphanumeric()) {
+                    return None;
+                }
+                let st = ctx.app_handle().try_state::<AppState>()?;
+                let g = st.store.games().into_iter().find(|g| g.id == id)?;
+                fs::read(dosbox::captures_dir(&st.store, &g).join(name)).ok().map(|b| (b, name.to_lowercase()))
+            });
+            match file {
+                Some((bytes, name)) => {
+                    let mime = match name.rsplit('.').next() {
+                        Some("png") => "image/png",
+                        Some("gif") => "image/gif",
+                        Some("bmp") => "image/bmp",
+                        _ => "image/jpeg",
+                    };
+                    tauri::http::Response::builder().header("Content-Type", mime).body(bytes).unwrap()
+                }
+                None => tauri::http::Response::builder().status(404).body(Vec::new()).unwrap(),
+            }
+        })
         .setup(|app| {
             let dir = data_dir(app.handle());
             let store = Store::new(dir.clone())
@@ -579,7 +674,8 @@ pub fn run() {
             pick, scan_folder, scrape_search, scrape_details,
             app_version, check_update, install_update,
             dbgl_preview, dbgl_import,
-            list_saves, save_now, restore_save, delete_save, open_saves_dir
+            list_saves, save_now, restore_save, delete_save, open_saves_dir,
+            diagnose, list_captures, open_captures_dir, cover_from_capture
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten des DOS-Launchers");

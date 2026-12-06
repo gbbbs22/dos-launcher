@@ -406,3 +406,37 @@ code { font-family: var(--mono); font-size: 12px; background: var(--panel2); pad
 .snap-main b { display: block; }
 .snap-files { font: 12px/1.7 var(--mono); margin-top: 6px; max-height: 160px; overflow-y: auto; }
 .snap-act { display: flex; gap: 6px; flex: none; }
+
+/* Screenshots */
+.shots { margin-top: 18px; }
+.shots-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.shots-head .spacer { flex: 1; }
+.shot-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; }
+.shot-strip img { height: 86px; border-radius: 6px; cursor: pointer; border: 2px solid transparent; flex: none; background: var(--panel); }
+.shot-strip img:hover { border-color: var(--accent); }
+.lightbox { position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,.92); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 30px; }
+.lightbox img { max-width: 100%; max-height: calc(100vh - 120px); image-rendering: pixelated; box-shadow: 0 10px 40px #000; }
+.lb-bar { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 900px; margin-top: 14px; color: var(--muted); }
+.lb-bar .spacer { flex: 1; }
+
+/* Doktor */
+.doc-h { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--accent); margin: 4px 0 10px; }
+.doc-h:not(:first-child) { margin-top: 22px; }
+.finding, .symptom { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; }
+.finding b, .symptom b { display: block; }
+.symptoms { display: grid; grid-template-columns: 1fr; gap: 8px; }
+.symptoms .symptom { margin: 0; }
+.sy-act { display: flex; gap: 6px; flex: none; }
+.sy-act .btn, .finding .btn { white-space: nowrap; }
+@media (max-width: 900px) { .symptoms { grid-template-columns: 1fr; } }
+
+/* Eigene Felder & Filter */
+.customs { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.custom-row { display: grid; grid-template-columns: 220px 1fr auto; gap: 8px; }
+.chip.saved { display: inline-flex; align-items: center; gap: 4px; border-style: dashed; }
+.chip.saved.active { border-style: solid; }
+.chip-x { background: none; border: none; color: inherit; opacity: .5; cursor: pointer; padding: 0 0 0 4px; font-size: 14px; line-height: 1; }
+.chip-x:hover { opacity: 1; }
+.save-filter { display: inline-flex; gap: 6px; }
+.save-filter .input { width: 170px; padding: 4px 8px; }
+.save-filter .btn { padding: 4px 10px; }

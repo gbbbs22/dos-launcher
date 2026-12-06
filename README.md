@@ -3,7 +3,7 @@
 Ein modernes Frontend für **DOSBox Staging, DOSBox-X und DOSBox** – inspiriert von DBGL.
 Verwalte deine DOS-Spiele in einer Cover-Galerie, stelle jedes Spiel einzeln ein und starte es mit einem Klick.
 
-![Version](https://img.shields.io/badge/version-0.7.0-f5b83d) ![Windows](https://img.shields.io/badge/Windows-10%2F11-blue)
+![Version](https://img.shields.io/badge/version-0.8.0-f5b83d) ![Windows](https://img.shields.io/badge/Windows-10%2F11-blue)
 
 ## Funktionen
 
@@ -23,6 +23,10 @@ Verwalte deine DOS-Spiele in einer Cover-Galerie, stelle jedes Spiel einzeln ein
 - **Mehrfachbearbeitung**: mehrere Spiele auswählen (auch Strg+Klick) und gemeinsam ändern, als Favorit markieren oder entfernen
 - **Spielstand-Zeitmaschine**: sichert nach jedem Spielen automatisch alle geänderten Dateien (Spielstände);
   jeder frühere Stand lässt sich mit einem Klick wiederherstellen – auf Wunsch in einem Cloud-Ordner
+- **Spiele-Doktor**: wertet die letzte DOSBox-Sitzung aus und bietet für typische Probleme (zu schnell, kein Ton,
+  „Packed file is corrupt“, Speicherfehler, Grafikfehler …) Lösungen mit einem Klick an
+- **Screenshots & Scans** pro Spiel mit Galerie (DOSBox: Strg+F5), Bild als Cover übernehmen
+- **Eigene Felder** und gespeicherte **Filter-Reiter**
 - **Ordner scannen**: legt alle Spiele eines Ordners automatisch an
 - **Import aus DBGL**: übernimmt die komplette Sammlung aus dem DOSBox Game Launcher – Profile mit allen
   Einstellungen und Laufwerken, Infos, Links, eigene Felder, Statistik, DOSBox-Versionen und Cover

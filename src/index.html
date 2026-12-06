@@ -26,7 +26,11 @@
       <button class="chip" data-filter="recent">Zuletzt gespielt</button>
       <button class="chip" data-filter="never">Nie gespielt</button>
     </div>
+    <div class="chips" id="savedChips"></div>
     <select id="genre" class="select"><option value="">Alle Genres</option></select>
+    <select id="cfield" class="select hidden" title="Nach eigenem Feld filtern"></select>
+    <select id="cvalue" class="select hidden"></select>
+    <button class="chip" id="btnSaveFilter" title="Aktuelle Filter (Suche, Genre, Favoriten, eigenes Feld) als Reiter speichern">＋ Reiter</button>
     <select id="sort" class="select">
       <option value="name">Name A–Z</option>
       <option value="recent">Zuletzt gespielt</option>

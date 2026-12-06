@@ -172,6 +172,18 @@ pub struct Install {
     pub args: String,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedFilter {
+    pub id: String,
+    pub name: String,
+    pub search: String,
+    pub filter: String,
+    pub genre: String,
+    pub field: String,
+    pub value: String,
+}
+
 /// Eigene Vorlage: Name + Einstellungen (gleiche Schlüssel wie beim Bearbeiten eines Spiels)
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -193,6 +205,8 @@ pub const TEMPLATE_KEYS: [&str; 24] = [
 pub struct Settings {
     pub installs: Vec<Install>,
     pub templates: Vec<Template>,
+    /// Gespeicherte Filter („Filter-Reiter“)
+    pub filters: Vec<SavedFilter>,
     /// Spielstand-Zeitmaschine ausgeschaltet
     pub saves_off: bool,
     /// Eigener Sicherungsordner (z. B. in OneDrive); leer = im Datenordner
@@ -465,6 +479,24 @@ pub fn clean_settings(body: &Map<String, Value>, current: &Settings) -> Settings
                 let mut probe = Game { name: "x".into(), ..Default::default() };
                 apply_patch(&mut probe, &values).ok()?;
                 Some(Template { id, name, values })
+            })
+            .collect();
+    }
+    if let Some(Value::Array(list)) = body.get("filters") {
+        s.filters = list
+            .iter()
+            .filter_map(|f| {
+                let o = f.as_object()?;
+                let get = |k: &str| single_line(&o.get(k).map(val_str).unwrap_or_default());
+                let name = get("name");
+                if name.is_empty() {
+                    return None;
+                }
+                let id = match get("id") {
+                    i if i.chars().all(|c| c.is_ascii_alphanumeric()) && !i.is_empty() => i,
+                    _ => uuid::Uuid::new_v4().simple().to_string()[..8].to_string(),
+                };
+                Some(SavedFilter { id, name, search: get("search"), filter: get("filter"), genre: get("genre"), field: get("field"), value: get("value") })
             })
             .collect();
     }

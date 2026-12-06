@@ -34,7 +34,14 @@ pub fn build_conf(g: &Game, mode: &str, variant: &str) -> String {
     if variant != "staging" && g.fulldouble {
         l.push("fulldouble = true".into());
     }
-    l.extend([String::new(), "[dosbox]".into(), format!("machine = {}", g.machine), format!("memsize = {}", g.memsize), String::new()]);
+    l.extend([String::new(), "[dosbox]".into(), format!("machine = {}", g.machine), format!("memsize = {}", g.memsize)]);
+    if !g.captures.is_empty() && variant != "staging" {
+        l.push(format!("captures = {}", g.captures));
+    }
+    l.push(String::new());
+    if !g.captures.is_empty() && variant == "staging" {
+        l.extend(["[capture]".into(), format!("capture_dir = {}", g.captures), String::new()]);
+    }
 
     l.extend(["[render]".into(), format!("aspect = {}", onoff(g.aspect, variant))]);
     if variant == "staging" {

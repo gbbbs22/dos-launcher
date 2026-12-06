@@ -207,13 +207,32 @@ pub fn launch(
         crate::saves::before_session(root, &game);
     }
     let conf = store.confs().join(format!("{id}-{mode}.conf"));
-    fs::write(&conf, build_conf(&game, mode, &inst.variant))
+    // Screenshots landen im Bilderordner des Spiels (aus DBGL übernommen oder eigener)
+    let mut game_conf = game.clone();
+    let cap_dir = captures_dir(store, &game);
+    let _ = fs::create_dir_all(&cap_dir);
+    game_conf.captures = cap_dir.to_string_lossy().to_string();
+    fs::write(&conf, build_conf(&game_conf, mode, &inst.variant))
         .map_err(|e| format!("Konfiguration konnte nicht geschrieben werden: {e}"))?;
 
     let mut cmd = Command::new(&inst.path);
     cmd.arg("-conf").arg(&conf).args(split_args(&inst.args));
     if let Some(dir) = Path::new(&inst.path).parent().filter(|d| d.is_dir()) {
         cmd.current_dir(dir);
+    }
+    // DOSBox-Ausgabe für den Spiele-Doktor mitschneiden
+    let logs = store.dir.join("logs");
+    let _ = fs::create_dir_all(&logs);
+    let log_path = logs.join(format!("{id}.log"));
+    if let Ok(f) = fs::File::create(&log_path) {
+        if let Ok(f2) = f.try_clone() {
+            cmd.stdout(f).stderr(f2);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // kein zusätzliches Konsolenfenster
     }
     let child = cmd.spawn().map_err(|e| format!("DOSBox konnte nicht gestartet werden: {e}"))?;
     let child = Arc::new(Mutex::new(child));
@@ -233,12 +252,21 @@ pub fn launch(
 
     // Auf das Ende warten, ohne die Sperre dauerhaft zu halten (damit „Beenden“ möglich bleibt)
     let (store, running, id, mode) = (store.clone(), running.clone(), id.to_string(), mode.to_string());
+    let (dosbox_dir, variant, started) = (Path::new(&inst.path).parent().map(Path::to_path_buf), inst.variant.clone(), now());
     thread::spawn(move || {
         let start = Instant::now();
+        let mut code = None;
         loop {
             thread::sleep(Duration::from_millis(400));
             let done = match child.lock() {
-                Ok(mut c) => !matches!(c.try_wait(), Ok(None)),
+                Ok(mut c) => match c.try_wait() {
+                    Ok(None) => false,
+                    Ok(Some(st)) => {
+                        code = st.code();
+                        true
+                    }
+                    Err(_) => true,
+                },
                 Err(_) => true,
             };
             if done {
@@ -246,6 +274,23 @@ pub fn launch(
             }
         }
         let secs = start.elapsed().as_secs() as i64;
+        // Ältere DOSBox-Versionen schreiben ihre Ausgabe in stdout.txt/stderr.txt im Programmordner
+        if let Some(dir) = &dosbox_dir {
+            for f in ["stdout.txt", "stderr.txt"] {
+                let p = dir.join(f);
+                let fresh = fs::metadata(&p).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64 >= started - 2).unwrap_or(false);
+                if fresh {
+                    if let Ok(text) = fs::read_to_string(&p) {
+                        let log = store.dir.join("logs").join(format!("{id}.log"));
+                        let mut all = fs::read_to_string(&log).unwrap_or_default();
+                        all.push_str(&text);
+                        let _ = fs::write(&log, all);
+                    }
+                }
+            }
+        }
+        let info = serde_json::json!({ "mode": mode, "seconds": secs, "exit_code": code, "started": started, "variant": variant });
+        let _ = fs::write(store.dir.join("logs").join(format!("{id}.json")), info.to_string());
         {
             let mut map = running.lock().unwrap_or_else(|e| e.into_inner());
             if map.get(&id).is_some_and(|c| Arc::ptr_eq(c, &child)) {
@@ -267,6 +312,11 @@ pub fn launch(
         on_exit();
     });
     Ok(inst.name)
+}
+
+/// Bilderordner eines Spiels (Screenshots von DOSBox, Scans aus DBGL)
+pub fn captures_dir(store: &Store, g: &crate::model::Game) -> PathBuf {
+    if g.captures.trim().is_empty() { store.dir.join("captures").join(&g.id) } else { PathBuf::from(g.captures.trim()) }
 }
 
 pub fn stop(running: &Running, id: &str) -> Result<(), String> {

@@ -8,7 +8,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 
 const state = {
   games: [], settings: null, status: { running: [], dosbox_ok: true, scrapers: [] },
-  search: '', filter: 'all', genre: '', sort: 'name', sortDesc: false, view: 'grid', openDetail: null, selecting: false, selected: new Set(),
+  search: '', filter: 'all', genre: '', sort: 'name', sortDesc: false, view: 'grid', openDetail: null, selecting: false, selected: new Set(), cfield: '', cvalue: '', activeSaved: '',
 };
 
 /* ---------------------------------------------------------------- Backend (Tauri) */
@@ -106,11 +106,11 @@ const basename = (p) => p.replace(/^.*[\\/]/, '');
 async function loadAll() {
   const [games, settings, status] = await Promise.all([api('GET', '/games'), api('GET', '/settings'), api('GET', '/status')]);
   state.games = games; state.settings = settings; state.status = status;
-  renderGenres(); render(); renderBanner();
+  renderGenres(); renderCustomFilter(); renderSavedFilters(); render(); renderBanner();
 }
 async function reloadGames() {
   state.games = await api('GET', '/games');
-  renderGenres(); render();
+  renderGenres(); renderCustomFilter(); render();
   if (state.openDetail && gameById(state.openDetail)) openDetail(state.openDetail);
 }
 
@@ -134,6 +134,46 @@ function renderBanner() {
   } else b.classList.add('hidden');
 }
 
+const customLabels = () => [...new Set(state.games.flatMap((g) => Object.keys(g.custom || {})))].sort((a, b) => a.localeCompare(b, 'de'));
+function renderCustomFilter() {
+  const labels = customLabels();
+  const f = $('#cfield'), v = $('#cvalue');
+  f.classList.toggle('hidden', !labels.length);
+  f.innerHTML = '<option value="">Eigenes Feld …</option>' + labels.map((l) => `<option${l === state.cfield ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  if (!state.cfield) { v.classList.add('hidden'); return; }
+  const vals = [...new Set(state.games.map((g) => (g.custom || {})[state.cfield]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de', { numeric: true }));
+  v.innerHTML = '<option value="">(alle mit Wert)</option>' + vals.map((x) => `<option${x === state.cvalue ? ' selected' : ''}>${esc(x)}</option>`).join('');
+  v.classList.remove('hidden');
+}
+function renderSavedFilters() {
+  const el = $('#savedChips');
+  const list = state.settings?.filters || [];
+  el.innerHTML = list.map((f) => `<span class="chip saved${state.activeSaved === f.id ? ' active' : ''}" data-saved="${esc(f.id)}">${esc(f.name)}<button class="chip-x" data-unsave="${esc(f.id)}" title="Reiter löschen">×</button></span>`).join('');
+  $$('[data-saved]', el).forEach((c) => (c.onclick = (e) => {
+    if (e.target.closest('[data-unsave]')) return;
+    const f = list.find((x) => x.id === c.dataset.saved);
+    if (state.activeSaved === f.id) { resetFilters(); return; }
+    Object.assign(state, { search: f.search || '', filter: f.filter || 'all', genre: f.genre || '', cfield: f.field || '', cvalue: f.value || '', activeSaved: f.id });
+    syncFilterControls();
+  }));
+  $$('[data-unsave]', el).forEach((b) => (b.onclick = async () => {
+    try { state.settings = await api('PUT', '/settings', { filters: list.filter((x) => x.id !== b.dataset.unsave) }); if (state.activeSaved === b.dataset.unsave) state.activeSaved = ''; renderSavedFilters(); } catch (e) { fail(e); }
+  }));
+}
+function syncFilterControls() {
+  $('#search').value = state.search;
+  $$('.chip[data-filter]').forEach((x) => x.classList.toggle('active', x.dataset.filter === state.filter && !(state.activeSaved && state.filter === 'all')));
+  renderGenres();
+  $('#genre').value = state.genre;
+  renderCustomFilter();
+  renderSavedFilters();
+  render();
+}
+function resetFilters() {
+  Object.assign(state, { search: '', filter: 'all', genre: '', cfield: '', cvalue: '', activeSaved: '' });
+  syncFilterControls();
+}
+
 function renderGenres() {
   const sel = $('#genre'), cur = sel.value;
   const genres = [...new Set(state.games.flatMap((g) => (g.genre || '').split(',').map((s) => s.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b, 'de'));
@@ -143,11 +183,13 @@ function renderGenres() {
 function visibleGames() {
   const q = state.search.toLowerCase().trim();
   let list = state.games.filter((g) => {
-    if (q && ![g.name, g.genre, g.developer, g.publisher, g.year].join(' ').toLowerCase().includes(q)) return false;
+    if (q && ![g.name, g.genre, g.developer, g.publisher, g.year, ...Object.values(g.custom || {})].join(' ').toLowerCase().includes(q)) return false;
     if (state.genre && !(g.genre || '').split(',').map((s) => s.trim()).includes(state.genre)) return false;
     if (state.filter === 'fav' && !g.favorite) return false;
     if (state.filter === 'recent' && !g.last_played) return false;
     if (state.filter === 'never' && g.play_count) return false;
+    if (state.cfield && state.cvalue && (g.custom || {})[state.cfield] !== state.cvalue) return false;
+    if (state.cfield && !state.cvalue && !(state.cfield in (g.custom || {}))) return false;
     return true;
   });
   const byName = (a, b) => a.name.localeCompare(b.name, 'de', { numeric: true });
@@ -296,6 +338,7 @@ function openDetail(id) {
           <button class="btn" id="dDos" title="DOSBox mit gemountetem Spielordner, ohne Spiel zu starten">C:\\&gt; DOS-Eingabe</button>
           <button class="btn" id="dFolder">📁 Ordner</button>
           <button class="btn" id="dSaves" title="Spielstand-Zeitmaschine">⏳ Spielstände</button>
+          <button class="btn" id="dDoc" title="Hilfe, wenn ein Spiel nicht richtig läuft">🩺 Doktor</button>
         </div>
         ${g.year && eraFor(g.year) && hasDefaultHardware(g) ? `<div class="suggest">
           <div><b>Passende Hardware für ${esc(g.year)}</b><span class="help">${esc(eraFor(g.year).name)}</span></div>
@@ -316,6 +359,7 @@ function openDetail(id) {
           ${(g.links || []).length ? `<dt>Links</dt><dd class="links">${g.links.map((l, i) => `<a href="#" data-link="${i}">${esc(l.title || l.url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0])}</a>`).join(' · ')}</dd>` : ''}
           ${g.notes ? `<dt>Notizen</dt><dd style="font-family:var(--sans);font-size:13px;white-space:pre-wrap">${esc(g.notes)}</dd>` : ''}
         </dl>
+        <div class="shots" id="dShots"></div>
       </div>
     </div></div>
     <div class="m-foot">
@@ -344,6 +388,8 @@ function openDetail(id) {
   });
   $('#dEdit', box).onclick = () => openEditor(g);
   $('#dSaves', box).onclick = () => openSaves(id);
+  $('#dDoc', box).onclick = () => openDoctor(id);
+  loadShots(id, $('#dShots', box));
   $('#dEra', box)?.addEventListener('click', async () => {
     try { await api('PUT', `/games/${id}`, eraFor(g.year).values); toast('Hardware eingestellt', 'ok'); await reloadGames(); } catch (e) { fail(e); }
   });
@@ -411,6 +457,7 @@ function editorFields() {
       { key: 'publisher', label: 'Publisher' },
       { key: 'description', label: 'Beschreibung', type: 'textarea', prose: true, full: true },
       { key: 'notes', label: 'Eigene Notizen', type: 'textarea', prose: true, full: true },
+      { key: 'custom', label: 'Eigene Felder', type: 'custom', full: true },
     ],
     'Hardware': [
       { section: 'Grafik' },
@@ -553,6 +600,14 @@ function fieldInner(f, g) {
     }
     case 'number':
       return `<div class="${cls}"><label for="${id}">${esc(f.label)}</label><input class="input" type="number" id="${id}" value="${esc(v)}" min="${f.min}" max="${f.max}">${hint}</div>`;
+    case 'custom': {
+      const row = (k = '', v = '') => `<div class="custom-row"><input class="input" data-ck list="customLabels" value="${esc(k)}" placeholder="Feld, z. B. Status"><input class="input" data-cv value="${esc(v)}" placeholder="Wert"><button class="btn danger" type="button" data-cdel>✕</button></div>`;
+      return `<div class="${cls}"><label>${esc(f.label)}</label><div class="customs" id="${id}">${Object.entries(g.custom || {}).map(([k, v]) => row(k, v)).join('')}</div>
+        <datalist id="customLabels">${customLabels().map((l) => `<option value="${esc(l)}">`).join('')}</datalist>
+        <div><button class="btn" type="button" id="cAdd">+ Feld hinzufügen</button></div>
+        <div class="hint">Frei benennbare Felder, z. B. „Status: Durchgespielt“ oder „Sammlung: Big Box“. Danach kannst du oben in der Bibliothek danach filtern.</div>
+        <template id="cRowTpl">${row()}</template></div>`;
+    }
     case 'mounts':
       return `<div class="${cls}"><label>${esc(f.label)}</label><div class="mounts" id="${id}">${(g.mounts || []).map(mountRow).join('')}</div>
         <div><button class="btn" type="button" id="mAdd">+ Laufwerk hinzufügen</button></div>
@@ -745,12 +800,18 @@ function openEditor(game) {
     $('#eTplName', box).onkeydown = (e) => { if (e.key === 'Enter') save(); };
   };
 
+  // Eigene Felder
+  const customsEl = $('#f_custom', box);
+  const wireCustom = (row) => ($('[data-cdel]', row).onclick = () => row.remove());
+  $$('.custom-row', customsEl).forEach(wireCustom);
+  $('#cAdd', box).onclick = () => { customsEl.insertAdjacentHTML('beforeend', $('#cRowTpl', box).innerHTML); wireCustom(customsEl.lastElementChild); $('[data-ck]', customsEl.lastElementChild).focus(); };
+
   $('#eCancel', box).onclick = () => (isNew ? closeModal() : openDetail(g.id));
   const collect = () => {
     const data = { opts: {} };
     const variant = currentVariant();
     Object.values(tabs).flat().forEach((f) => {
-      if (!f.key || f.type === 'mounts') return;
+      if (!f.key || f.type === 'mounts' || f.type === 'custom') return;
       const isOpt = f.key.startsWith('opt:');
       if (f.variants && !f.variants.includes(variant)) {
         // Einstellungen anderer DOSBox-Varianten entfernen, sofern die aktuelle sie nicht auch hat
@@ -764,6 +825,9 @@ function openEditor(game) {
       else data[f.key] = val;
     });
     data.mounts = $$('.mount-row', mountsEl).map((row) => Object.fromEntries($$('[data-m]', row).map((el) => [el.dataset.m, el.value.trim()])));
+    // Eigene Felder: entfernte Felder mit leerem Wert schicken (= löschen)
+    data.custom = Object.fromEntries(Object.keys(g.custom || {}).map((k) => [k, '']));
+    $$('.custom-row', customsEl).forEach((row) => { const k = $('[data-ck]', row).value.trim(); if (k) data.custom[k] = $('[data-cv]', row).value.trim(); });
     return data;
   };
   $('#eSave', box).onclick = async () => {
@@ -1095,6 +1159,104 @@ function openSettings() {
   };
 }
 
+/* ---------------------------------------------------------------- Screenshots */
+const shotUrl = (id, name) => (IS_WINDOWS ? 'http://shot.localhost/' : 'shot://localhost/') + encodeURIComponent(id) + '/' + encodeURIComponent(name);
+async function loadShots(id, el) {
+  let shots = [];
+  try { shots = await invoke('list_captures', { id }); } catch { /* egal */ }
+  el.innerHTML = `<div class="shots-head"><b>Bilder & Screenshots</b> <span class="help">${shots.length ? shots.length + ' · ' : ''}In DOSBox mit Strg+F5 aufnehmen</span>
+      <span class="spacer"></span><button class="btn ghost" id="shDir">📁 Ordner</button></div>
+    ${shots.length ? `<div class="shot-strip">${shots.map((sh, i) => `<img src="${shotUrl(id, sh.name)}" data-shot="${i}" loading="lazy" title="${esc(sh.name)}">`).join('')}</div>` : ''}`;
+  $('#shDir', el).onclick = () => invoke('open_captures_dir', { id }).catch((e) => toast(String(e), 'error'));
+  $$('[data-shot]', el).forEach((img) => (img.onclick = () => openLightbox(id, shots, +img.dataset.shot)));
+}
+function openLightbox(id, shots, i) {
+  const lb = document.createElement('div');
+  lb.className = 'lightbox';
+  const show = () => {
+    const sh = shots[i];
+    lb.innerHTML = `<img src="${shotUrl(id, sh.name)}">
+      <div class="lb-bar"><span>${esc(sh.name)} · ${i + 1}/${shots.length}</span><span class="spacer"></span>
+        <button class="btn" data-lb="cover">Als Cover verwenden</button><button class="btn" data-lb="prev">‹</button><button class="btn" data-lb="next">›</button><button class="btn" data-lb="close">✕</button></div>`;
+  };
+  const close = () => { lb.remove(); document.removeEventListener('keydown', key, true); };
+  const key = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    if (e.key === 'ArrowRight') { i = (i + 1) % shots.length; show(); }
+    if (e.key === 'ArrowLeft') { i = (i - 1 + shots.length) % shots.length; show(); }
+  };
+  lb.onclick = async (e) => {
+    const a = e.target.closest('[data-lb]')?.dataset.lb;
+    if (!a) { if (e.target === lb) close(); return; }
+    if (a === 'close') close();
+    if (a === 'next') { i = (i + 1) % shots.length; show(); }
+    if (a === 'prev') { i = (i - 1 + shots.length) % shots.length; show(); }
+    if (a === 'cover') {
+      try { await invoke('cover_from_capture', { id, name: shots[i].name }); toast('Cover übernommen', 'ok'); close(); await reloadGames(); openDetail(id); } catch (err) { toast(String(err), 'error'); }
+    }
+  };
+  document.addEventListener('keydown', key, true);
+  show();
+  document.body.append(lb);
+}
+
+/* ---------------------------------------------------------------- Spiele-Doktor */
+function cyclesNum(g) { const n = parseInt(g.cycles); return Number.isFinite(n) ? n : null; }
+function symptoms(g, variant) {
+  const n = cyclesNum(g);
+  const staging = variant === 'staging';
+  return [
+    { t: 'Spiel läuft zu schnell', d: 'Typisch für ältere Spiele auf schnellen PCs.', fix: { cycles: n ? String(Math.max(300, Math.round(n * 0.6 / 100) * 100)) : '3000', core: 'normal' }, l: n ? `Zyklen von ${n} auf ${Math.max(300, Math.round(n * 0.6 / 100) * 100)} senken` : 'Feste Geschwindigkeit (3000 Zyklen)' },
+    { t: 'Spiel läuft zu langsam / ruckelt', d: 'Mehr Rechenleistung für DOSBox.', fix: { cycles: n && n < 60000 ? String(Math.round(n * 1.6 / 100) * 100) : 'max', core: 'dynamic' }, l: n && n < 60000 ? `Zyklen auf ${Math.round(n * 1.6 / 100) * 100}, schneller CPU-Kern` : 'Maximale Geschwindigkeit, schneller CPU-Kern' },
+    { t: 'Kein Ton / keine Soundeffekte', d: 'Die meisten Spiele erwarten eine Sound Blaster auf Adresse 220, IRQ 7, DMA 1. Danach im Setup des Spiels genau diese Werte wählen.', fix: { sbtype: 'sb16', opts: { 'sblaster.sbbase': '220', 'sblaster.irq': '7', 'sblaster.dma': '1', 'sblaster.hdma': '5', 'mixer.nosound': '' } }, l: 'Sound Blaster 16 · 220 · IRQ 7 · DMA 1', setup: !!g.setup_exe },
+    { t: 'Keine Musik', d: 'Viele Spiele spielen Musik über MIDI (General MIDI / MPU-401).', fix: { mpu401: 'intelligent', opts: { 'midi.mididevice': staging ? 'port' : 'default' } }, l: 'MIDI einschalten' },
+    { t: '„Packed file is corrupt“', d: 'Das Programm braucht etwas freien Speicher unterhalb von 64 KB.', fix: { loadfix: true, loadfix_kb: 64 }, l: 'loadfix einschalten' },
+    { t: '„Not enough memory“ / Speicherfehler', d: 'Das Spiel braucht mehr oder anderen Speicher (EMS/XMS).', fix: { memsize: 16, loadfix: true, opts: { 'dos.ems': 'true', 'dos.xms': 'true', 'dos.umb': 'true' } }, l: 'EMS, XMS, UMB und loadfix einschalten' },
+    { t: 'Grafikfehler / falsche Farben', d: 'Manche Spiele vertragen die erweiterten SVGA-Funktionen nicht.', fix: { machine: g.machine === 'svga_s3' ? 'vgaonly' : 'svga_s3' }, l: g.machine === 'svga_s3' ? 'Grafikkarte „nur VGA“' : 'Grafikkarte SVGA (S3)' },
+    { t: 'Bild zu klein / unscharf', d: 'Vollbild mit Skalierung auf die Bildschirmauflösung.', fix: staging ? { fullscreen: true, shader: 'sharp' } : { fullscreen: true, output: 'openglnb', fullresolution: 'desktop', scaler: 'normal2x' }, l: staging ? 'Vollbild mit scharfen Pixeln' : 'Vollbild, OpenGL, Desktop-Auflösung' },
+    { t: 'Maus funktioniert nicht richtig', d: 'Die Maus muss von DOSBox eingefangen werden.', fix: staging ? { opts: { 'mouse.mouse_capture': 'onclick' } } : { opts: { 'sdl.autolock': 'true' } }, l: 'Maus beim Klick einfangen' },
+    { t: 'Spiel stürzt ab / hängt sich auf', d: 'Der genaue CPU-Kern ist langsamer, aber verträglicher.', fix: { core: 'normal', cycles: 'auto', exit_after: false }, l: 'Genauer CPU-Kern, DOSBox bleibt offen' },
+  ];
+}
+
+async function openDoctor(id) {
+  const g = gameById(id);
+  const inst = (state.settings?.installs || []).find((i) => i.id === g.dosbox) || (state.settings?.installs || []).find((i) => i.id === state.settings.default_install);
+  const variant = inst?.variant || 'staging';
+  const box = modal(`
+    <div class="m-head"><h2>🩺 Spiele-Doktor – ${esc(g.name)}</h2><button class="x" data-close>×</button></div>
+    <div class="m-body">
+      <h3 class="doc-h">Letzte Sitzung</h3><div id="docAuto"><div class="spinner"></div></div>
+      <h3 class="doc-h">Was stimmt nicht?</h3>
+      <div class="symptoms">${symptoms(g, variant).map((sy, i) => `
+        <div class="symptom"><div><b>${esc(sy.t)}</b><span class="help">${esc(sy.d)}</span></div>
+          <div class="sy-act"><button class="btn" data-fix="${i}">${esc(sy.l)}</button><button class="btn primary" data-fixrun="${i}" title="Anwenden und ${sy.setup ? 'Setup' : 'Spiel'} starten">▶</button></div></div>`).join('')}</div>
+    </div>
+    <div class="m-foot"><button class="btn left" id="docBack">← Zurück zum Spiel</button><button class="btn" id="docConf">Konfiguration ansehen</button><button class="btn primary" data-close>OK</button></div>`, 'wide');
+  $('#docBack', box).onclick = () => openDetail(id);
+  $('#docConf', box).onclick = () => openConf(id);
+  const apply = async (patch, run, setup) => {
+    try {
+      await api('PUT', `/games/${id}`, patch);
+      await reloadGames();
+      toast('Änderung übernommen – alte Werte findest du im Bearbeiten-Dialog', 'ok');
+      if (run) { closeModal(); launch(id, setup ? 'setup' : 'play'); }
+    } catch (e) { fail(e); }
+  };
+  const syms = symptoms(g, variant);
+  $$('[data-fix]', box).forEach((b) => (b.onclick = () => apply(syms[+b.dataset.fix].fix, false)));
+  $$('[data-fixrun]', box).forEach((b) => (b.onclick = () => { const sy = syms[+b.dataset.fixrun]; apply(sy.fix, true, sy.setup); }));
+  try {
+    const r = await invoke('diagnose', { id });
+    const el = $('#docAuto', box);
+    if (!r.has_run) { el.innerHTML = '<p class="help">Das Spiel wurde seit dieser Version noch nicht gestartet. Starte es einmal – danach kann der Doktor die Sitzung auswerten.</p>'; return; }
+    el.innerHTML = r.findings.map((f, i) => `<div class="finding"><div><b>${esc(f.title)}</b><span class="help" style="white-space:pre-wrap">${esc(f.detail)}</span></div>
+      ${f.fix ? `<button class="btn" data-afix="${i}">${esc(f.fix_label)}</button>` : ''}</div>`).join('')
+      + (r.log.trim() ? `<details><summary class="help">DOSBox-Ausgabe anzeigen</summary><pre class="conf">${esc(r.log)}</pre></details>` : '');
+    $$('[data-afix]', el).forEach((b) => (b.onclick = () => apply(r.findings[+b.dataset.afix].fix, false)));
+  } catch (e) { $('#docAuto', box).innerHTML = `<p class="bad">${esc(String(e))}</p>`; }
+}
+
 /* ---------------------------------------------------------------- Spielstand-Zeitmaschine */
 const SAVE_KIND = { session: 'Nach dem Spielen', manual: 'Manuell gesichert', 'before-restore': 'Automatisch vor Wiederherstellung' };
 const fmtFull = (ts) => new Date(ts * 1000).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -1192,7 +1354,7 @@ function renderSelectionBar() {
 
 // Felder für die Mehrfachbearbeitung: alles Technische + Infos ohne Freitext
 function bulkFields() {
-  const skip = new Set(['name', 'folder', 'exe', 'exe_params', 'setup_exe', 'cd_image', 'mounts', 'description', 'notes', 'autoexec_before', 'autoexec_after', 'extra_conf']);
+  const skip = new Set(['name', 'folder', 'exe', 'exe_params', 'setup_exe', 'cd_image', 'mounts', 'custom', 'description', 'notes', 'autoexec_before', 'autoexec_after', 'extra_conf']);
   const out = {};
   Object.entries(editorFields()).forEach(([tab, fields]) => {
     const seen = new Map();
@@ -1377,8 +1539,29 @@ $('#grid').addEventListener('keydown', (e) => {
   const card = e.target.closest('.card');
   if (card && e.key === 'Enter') openDetail(card.dataset.id);
 });
-$('#search').addEventListener('input', (e) => { state.search = e.target.value; render(); });
-$('#genre').addEventListener('change', (e) => { state.genre = e.target.value; render(); });
+$('#search').addEventListener('input', (e) => { state.search = e.target.value; if (state.activeSaved) { state.activeSaved = ''; renderSavedFilters(); } render(); });
+$('#genre').addEventListener('change', (e) => { state.genre = e.target.value; state.activeSaved = ''; renderSavedFilters(); render(); });
+$('#cfield').addEventListener('change', (e) => { state.cfield = e.target.value; state.cvalue = ''; state.activeSaved = ''; renderCustomFilter(); renderSavedFilters(); render(); });
+$('#cvalue').addEventListener('change', (e) => { state.cvalue = e.target.value; state.activeSaved = ''; renderSavedFilters(); render(); });
+$('#btnSaveFilter').onclick = () => {
+  const bar = $('#btnSaveFilter');
+  if (!state.search && state.filter === 'all' && !state.genre && !state.cfield) return toast('Erst einen Filter einstellen (Suche, Genre, Favoriten, eigenes Feld …), dann speichern.', 'info');
+  const wrap = document.createElement('span');
+  wrap.className = 'save-filter';
+  wrap.innerHTML = `<input class="input" placeholder="Name des Reiters" maxlength="30"><button class="btn primary">OK</button>`;
+  bar.replaceWith(wrap);
+  const inp = $('input', wrap);
+  inp.focus();
+  const done = async (ok) => {
+    const name = inp.value.trim();
+    wrap.replaceWith(bar);
+    if (!ok || !name) return;
+    const f = { id: '', name, search: state.search, filter: state.filter, genre: state.genre, field: state.cfield, value: state.cvalue };
+    try { state.settings = await api('PUT', '/settings', { filters: [...(state.settings.filters || []), f] }); state.activeSaved = state.settings.filters.at(-1).id; renderSavedFilters(); toast(`Reiter „${name}“ gespeichert`, 'ok'); } catch (e) { fail(e); }
+  };
+  $('button', wrap).onclick = () => done(true);
+  inp.onkeydown = (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') done(false); };
+};
 $('#sort').addEventListener('change', (e) => { state.sort = e.target.value; state.sortDesc = false; save('sort', state.sort); render(); });
 $$('[data-view]').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
 $('#btnSelect').onclick = () => setSelecting(!state.selecting);
@@ -1393,7 +1576,9 @@ $('#chips').addEventListener('click', (e) => {
   const c = e.target.closest('.chip');
   if (!c) return;
   state.filter = c.dataset.filter;
-  $$('.chip').forEach((x) => x.classList.toggle('active', x === c));
+  if (state.filter === 'all') { resetFilters(); return; }
+  state.activeSaved = ''; renderSavedFilters();
+  $$('.chip[data-filter]').forEach((x) => x.classList.toggle('active', x === c));
   render();
 });
 $('#size').addEventListener('input', (e) => { document.documentElement.style.setProperty('--card', e.target.value + 'px'); save('size', e.target.value); });
