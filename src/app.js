@@ -329,6 +329,10 @@ async function openConf(id) {
 const MACHINES = [['svga_s3', 'SVGA (S3) – Standard'], ['vgaonly', 'VGA'], ['svga_et4000', 'SVGA (Tseng ET4000)'], ['svga_paradise', 'SVGA (Paradise)'], ['ega', 'EGA'], ['cga', 'CGA'], ['tandy', 'Tandy'], ['pcjr', 'PCjr'], ['hercules', 'Hercules']];
 const CORES = [['auto', 'Automatisch'], ['dynamic', 'Dynamisch (schnell)'], ['normal', 'Normal (genau)'], ['simple', 'Einfach']];
 const SBTYPES = [['sb16', 'Sound Blaster 16'], ['sbpro2', 'Sound Blaster Pro 2'], ['sbpro1', 'Sound Blaster Pro'], ['sb2', 'Sound Blaster 2.0'], ['sb1', 'Sound Blaster 1.0'], ['gb', 'Game Blaster'], ['none', 'Keine']];
+const OUTPUTS_CLASSIC = [['', 'Standard'], ['surface', 'surface'], ['overlay', 'overlay'], ['opengl', 'opengl'], ['openglnb', 'openglnb'], ['ddraw', 'ddraw']];
+const OUTPUTS_X = [['', 'Standard'], ['surface', 'surface'], ['opengl', 'opengl'], ['openglnb', 'openglnb'], ['openglpp', 'openglpp'], ['direct3d', 'direct3d'], ['ttf', 'ttf (Textmodus)']];
+const OUTPUTS_STAGING = [['', 'Standard'], ['opengl', 'opengl'], ['texture', 'texture'], ['texturenb', 'texturenb']];
+const SCALERS = [['', 'Standard'], ...['none', 'normal2x', 'normal3x', 'advmame2x', 'advmame3x', 'advinterp2x', 'advinterp3x', 'hq2x', 'hq3x', '2xsai', 'super2xsai', 'supereagle', 'tv2x', 'tv3x', 'rgb2x', 'rgb3x', 'scan2x', 'scan3x'].map((x) => [x, x])];
 const MPU = [['intelligent', 'Intelligent (Standard)'], ['uart', 'UART'], ['none', 'Aus']];
 
 function editorFields() {
@@ -352,10 +356,8 @@ function editorFields() {
       { key: 'notes', label: 'Eigene Notizen', type: 'textarea', prose: true, full: true },
     ],
     'Hardware': [
-      { section: 'Grafik & Anzeige' },
+      { section: 'Grafik' },
       { key: 'machine', label: 'Grafikkarte', type: 'select', options: MACHINES },
-      { key: 'fullscreen', label: 'Im Vollbild starten', type: 'check' },
-      { key: 'aspect', label: 'Seitenverhältnis 4:3 korrigieren', type: 'check' },
       { section: 'CPU & Speicher' },
       { key: 'core', label: 'CPU-Kern', type: 'select', options: CORES },
       { key: 'cycles', label: 'CPU-Zyklen (Geschwindigkeit)', type: 'combo', options: ['auto', 'max', '3000', '8000', '20000', '50000'], hint: 'auto, max oder eine Zahl. Läuft ein Spiel zu schnell → kleinere Zahl.' },
@@ -364,6 +366,26 @@ function editorFields() {
       { key: 'sbtype', label: 'Soundkarte', type: 'select', options: SBTYPES },
       { key: 'mpu401', label: 'MIDI (MPU-401)', type: 'select', options: MPU },
       { key: 'gus', label: 'Gravis Ultrasound aktivieren', type: 'check' },
+    ],
+    'Anzeige': [
+      { section: 'Allgemein' },
+      { key: 'fullscreen', label: 'Im Vollbild starten', type: 'check' },
+      { key: 'aspect', label: 'Seitenverhältnis 4:3 korrigieren', type: 'check' },
+      { key: 'output', label: 'Ausgabe', type: 'select', options: OUTPUTS_CLASSIC, variants: ['classic'] },
+      { key: 'output', label: 'Ausgabe', type: 'select', options: OUTPUTS_X, variants: ['x'] },
+      { key: 'output', label: 'Ausgabe', type: 'select', options: OUTPUTS_STAGING, variants: ['staging'] },
+      { key: 'fulldouble', label: 'Doppelte Pufferung (Vollbild)', type: 'check', variants: ['classic', 'x'] },
+      { section: 'Skalierung', variants: ['classic', 'x'] },
+      { key: 'scaler', label: 'Scaler', type: 'select', options: SCALERS, variants: ['classic', 'x'] },
+      { key: 'scaler_forced', label: 'Scaler erzwingen („forced“)', type: 'check', variants: ['classic', 'x'] },
+      { key: 'frameskip', label: 'Frameskip', type: 'select', options: [['', 'Standard'], ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => [String(n), String(n)])], variants: ['classic', 'x'] },
+      { section: 'Bildqualität', variants: ['staging'] },
+      { key: 'shader', label: 'Shader', type: 'combo', options: ['crt-auto', 'crt-auto-machine', 'crt-auto-arcade', 'sharp', 'bilinear', 'nearest'], variants: ['staging'], hint: 'crt-auto = Röhrenmonitor-Look (Standard), sharp = scharfe Pixel. Leer = Standard.' },
+      { key: 'integer_scaling', label: 'Integer-Skalierung', type: 'select', options: [['', 'Standard'], ['auto', 'Automatisch'], ['vertical', 'Vertikal'], ['horizontal', 'Horizontal'], ['off', 'Aus']], variants: ['staging'] },
+      { section: 'Auflösung' },
+      { key: 'fullresolution', label: 'Vollbild-Auflösung', type: 'combo', options: ['original', 'desktop', '640x480', '800x600', '1024x768', '1280x960', '1280x1024', '1600x1200', '1920x1080'], hint: 'Leer = Standard. Eigene Werte als BreitexHöhe, z. B. 1440x1080.' },
+      { key: 'windowresolution', label: 'Fenstergröße', type: 'combo', options: ['original', '640x480', '800x600', '1024x768', '1280x960', '1600x1200'], variants: ['classic', 'x'], hint: 'Wirkt nur, wenn die Ausgabe nicht „surface“ ist.' },
+      { key: 'windowresolution', label: 'Fenstergröße', type: 'combo', options: ['default', 'small', 'medium', 'large', '1280x960', '1600x1200'], variants: ['staging'], hint: 'small/medium/large = relativ zur Bildschirmgröße.' },
     ],
     'Erweitert': [
       { key: 'autoexec_before', label: 'Befehle vor dem Spielstart', type: 'textarea', full: true, hint: 'Z. B. zusätzliche Laufwerke: mount e "C:\\Daten"  ·  oder loadfix' },
@@ -375,9 +397,15 @@ function editorFields() {
 }
 
 function fieldHTML(f, g) {
-  if (f.section) return `<div class="section-title">${esc(f.section)}</div>`;
+  const vattr = f.variants ? ` data-variants="${f.variants.join(' ')}"` : '';
+  if (f.section) return `<div class="section-title"${vattr}>${esc(f.section)}</div>`;
+  return fieldInner(f, g).replace(/^<div class="([^"]*)"/, `<div class="$1"${vattr}`);
+}
+const fieldId = (f) => 'f_' + f.key + (f.variants ? '_' + f.variants.join('_') : '');
+
+function fieldInner(f, g) {
   const v = g[f.key] ?? '';
-  const id = 'f_' + f.key;
+  const id = fieldId(f);
   const hint = f.hint ? `<div class="hint">${esc(f.hint).replace(/\n/g, '<br>')}</div>` : '';
   const cls = 'field' + (f.full ? ' full' : '');
   switch (f.type) {
@@ -398,7 +426,7 @@ function fieldHTML(f, g) {
   }
 }
 
-const DEFAULTS = { machine: 'svga_s3', core: 'auto', cycles: 'auto', memsize: 16, sbtype: 'sb16', mpu401: 'intelligent', aspect: true, exit_after: true, dosbox: '' };
+const DEFAULTS = { output: '', scaler: '', frameskip: '', shader: '', integer_scaling: '', fullresolution: '', windowresolution: '', machine: 'svga_s3', core: 'auto', cycles: 'auto', memsize: 16, sbtype: 'sb16', mpu401: 'intelligent', aspect: true, exit_after: true, dosbox: '' };
 
 function openEditor(game) {
   const isNew = !game || !game.id;
@@ -418,6 +446,20 @@ function openEditor(game) {
     $$('.tab', box).forEach((x) => x.classList.toggle('active', x === t));
     $$('[data-pane]', box).forEach((p) => (p.style.display = p.dataset.pane === t.dataset.tab ? '' : 'none'));
   }));
+
+  // Je nach gewählter DOSBox-Variante nur die passenden Anzeige-Optionen zeigen
+  const currentVariant = () => {
+    const inst = state.settings?.installs || [];
+    const sel = $('#f_dosbox', box).value;
+    const i = inst.find((x) => x.id === sel) || inst.find((x) => x.id === state.settings.default_install) || inst[0];
+    return i ? i.variant : 'staging';
+  };
+  const applyVariant = () => {
+    const v = currentVariant();
+    $$('[data-variants]', box).forEach((el) => (el.style.display = el.dataset.variants.split(' ').includes(v) ? '' : 'none'));
+  };
+  $('#f_dosbox', box).addEventListener('change', applyVariant);
+  applyVariant();
 
   $$('[data-pick]', box).forEach((b) => (b.onclick = async () => {
     const key = b.dataset.pick, input = $('#f_' + key, box), folder = $('#f_folder', box).value.trim();
@@ -443,9 +485,10 @@ function openEditor(game) {
   $('#eCancel', box).onclick = () => (isNew ? closeModal() : openDetail(g.id));
   $('#eSave', box).onclick = async () => {
     const data = {};
+    const variant = currentVariant();
     Object.values(tabs).flat().forEach((f) => {
-      if (!f.key) return;
-      const el = $('#f_' + f.key, box);
+      if (!f.key || (f.variants && !f.variants.includes(variant))) return;
+      const el = $('#' + fieldId(f), box);
       data[f.key] = f.type === 'check' ? el.checked : f.type === 'number' ? Number(el.value) : el.value;
     });
     try {

@@ -52,6 +52,16 @@ pub struct Game {
     pub autoexec_before: String,
     pub autoexec_after: String,
     pub extra_conf: String,
+    // Anzeige (leer = DOSBox-Standard)
+    pub output: String,
+    pub frameskip: String,
+    pub scaler: String,
+    pub scaler_forced: bool,
+    pub fullresolution: String,
+    pub windowresolution: String,
+    pub fulldouble: bool,
+    pub shader: String,
+    pub integer_scaling: String,
     // Statistik
     pub cover: String,
     pub playtime: i64,
@@ -90,6 +100,15 @@ impl Default for Game {
             autoexec_before: String::new(),
             autoexec_after: String::new(),
             extra_conf: String::new(),
+            output: String::new(),
+            frameskip: String::new(),
+            scaler: String::new(),
+            scaler_forced: false,
+            fullresolution: String::new(),
+            windowresolution: String::new(),
+            fulldouble: false,
+            shader: String::new(),
+            integer_scaling: String::new(),
             cover: String::new(),
             playtime: 0,
             play_count: 0,
@@ -163,8 +182,9 @@ pub fn apply_patch(g: &mut Game, patch: &Map<String, Value>) -> Result<(), Strin
         ($($f:ident),*) => { $( if let Some(v) = patch.get(stringify!($f)) { g.$f = val_bool(v); } )* };
     }
     s!(name, folder, exe, setup_exe, cd_image, dosbox, genre, year, developer, publisher,
-       description, notes, machine, core, cycles, sbtype, mpu401, autoexec_before, autoexec_after, extra_conf);
-    b!(favorite, gus, fullscreen, aspect, exit_after);
+       description, notes, machine, core, cycles, sbtype, mpu401, autoexec_before, autoexec_after, extra_conf,
+       output, frameskip, scaler, fullresolution, windowresolution, shader, integer_scaling);
+    b!(favorite, gus, fullscreen, aspect, exit_after, scaler_forced, fulldouble);
     if let Some(v) = patch.get("memsize") {
         g.memsize = val_i64(v).unwrap_or(16);
     }
@@ -200,6 +220,23 @@ pub fn clean_game(g: &mut Game) -> Result<(), String> {
         n.clamp(100, 2_000_000).to_string()
     } else {
         return Err("CPU-Zyklen: erlaubt sind „auto“, „max“ oder eine Zahl (z. B. 20000).".into());
+    };
+
+    // Anzeige-Werte landen direkt in der .conf – nur einfache Zeichen zulassen
+    static DISPLAY_RE: OnceLock<Regex> = OnceLock::new();
+    let display_re = DISPLAY_RE.get_or_init(|| Regex::new(r"^[A-Za-z0-9_.\-]*$").unwrap());
+    for (label, f) in [
+        ("Ausgabe", &mut g.output), ("Scaler", &mut g.scaler), ("Vollbild-Auflösung", &mut g.fullresolution),
+        ("Fenstergröße", &mut g.windowresolution), ("Shader", &mut g.shader), ("Integer-Skalierung", &mut g.integer_scaling),
+    ] {
+        *f = single_line(f).replace(' ', "");
+        if !display_re.is_match(f) {
+            return Err(format!("{label}: ungültiger Wert „{f}“."));
+        }
+    }
+    g.frameskip = match single_line(&g.frameskip).as_str() {
+        "" => String::new(),
+        v => v.parse::<u32>().map(|n| n.min(10).to_string()).map_err(|_| "Frameskip: bitte eine Zahl von 0 bis 10.".to_string())?,
     };
 
     if g.name.is_empty() {

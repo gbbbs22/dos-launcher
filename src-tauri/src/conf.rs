@@ -22,17 +22,40 @@ pub fn build_conf(g: &Game, mode: &str, variant: &str) -> String {
         String::new(),
         "[sdl]".into(),
         format!("fullscreen = {}", tf(g.fullscreen)),
-        String::new(),
-        "[dosbox]".into(),
-        format!("machine = {}", g.machine),
-        format!("memsize = {}", g.memsize),
-        String::new(),
-        "[render]".into(),
-        format!("aspect = {}", onoff(g.aspect, variant)),
-        String::new(),
+    ];
+    let set = |l: &mut Vec<String>, key: &str, v: &str| {
+        if !v.is_empty() {
+            l.push(format!("{key} = {v}"));
+        }
+    };
+    set(&mut l, "output", &g.output);
+    set(&mut l, "fullresolution", &g.fullresolution);
+    set(&mut l, "windowresolution", &g.windowresolution);
+    if variant != "staging" && g.fulldouble {
+        l.push("fulldouble = true".into());
+    }
+    l.extend([String::new(), "[dosbox]".into(), format!("machine = {}", g.machine), format!("memsize = {}", g.memsize), String::new()]);
+
+    l.extend(["[render]".into(), format!("aspect = {}", onoff(g.aspect, variant))]);
+    if variant == "staging" {
+        if !g.shader.is_empty() {
+            // „glshader“ bis 0.82, „shader“ ab 0.83 – beide schreiben, die jeweils andere wird ignoriert
+            l.push(format!("glshader = {}", g.shader));
+            l.push(format!("shader = {}", g.shader));
+        }
+        set(&mut l, "integer_scaling", &g.integer_scaling);
+    } else {
+        set(&mut l, "frameskip", &g.frameskip);
+        if !g.scaler.is_empty() {
+            let forced = if g.scaler_forced && g.scaler != "none" { " forced" } else { "" };
+            l.push(format!("scaler = {}{forced}", g.scaler));
+        }
+    }
+    l.push(String::new());
+    l.extend([
         "[cpu]".into(),
         format!("core = {}", g.core),
-    ];
+    ]);
     let cyc = g.cycles.as_str();
     if variant == "staging" {
         // DOSBox Staging (ab 0.82) nutzt cpu_cycles statt cycles
@@ -106,4 +129,55 @@ pub fn build_conf(g: &Game, mode: &str, variant: &str) -> String {
         }
     }
     l.join("\n") + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::apply_patch;
+
+    fn game(patch: serde_json::Value) -> Game {
+        let mut g = Game { name: "Test".into(), folder: "C:\\Spiele\\Test".into(), exe: "GAME.EXE".into(), ..Default::default() };
+        apply_patch(&mut g, patch.as_object().unwrap()).unwrap();
+        g
+    }
+
+    #[test]
+    fn anzeige_classic() {
+        let g = game(serde_json::json!({"output": "openglnb", "scaler": "normal2x", "scaler_forced": true,
+            "frameskip": "2", "fullresolution": "1280x960", "windowresolution": "800x600", "fulldouble": true}));
+        let c = build_conf(&g, "play", "classic");
+        for line in ["output = openglnb", "scaler = normal2x forced", "frameskip = 2", "fullresolution = 1280x960",
+                     "windowresolution = 800x600", "fulldouble = true", "aspect = true"] {
+            assert!(c.contains(line), "fehlt: {line}\n{c}");
+        }
+        assert!(!c.contains("shader"));
+    }
+
+    #[test]
+    fn anzeige_staging() {
+        let g = game(serde_json::json!({"output": "texture", "scaler": "hq2x", "shader": "sharp",
+            "integer_scaling": "off", "fulldouble": true, "windowresolution": "large"}));
+        let c = build_conf(&g, "play", "staging");
+        for line in ["output = texture", "shader = sharp", "glshader = sharp", "integer_scaling = off",
+                     "windowresolution = large", "aspect = on"] {
+            assert!(c.contains(line), "fehlt: {line}\n{c}");
+        }
+        assert!(!c.contains("scaler =") && !c.contains("fulldouble"));
+    }
+
+    #[test]
+    fn standard_schreibt_nichts() {
+        let c = build_conf(&game(serde_json::json!({})), "play", "classic");
+        for key in ["output", "scaler", "frameskip", "fullresolution", "windowresolution", "fulldouble"] {
+            assert!(!c.contains(&format!("{key} =")), "{key} sollte fehlen");
+        }
+    }
+
+    #[test]
+    fn keine_einschleusung() {
+        let mut g = Game { name: "X".into(), ..Default::default() };
+        let bad = serde_json::json!({"output": "opengl\n[autoexec]\ndel *.*"});
+        assert!(apply_patch(&mut g, bad.as_object().unwrap()).is_err());
+    }
 }
