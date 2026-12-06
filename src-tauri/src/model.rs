@@ -193,6 +193,10 @@ pub const TEMPLATE_KEYS: [&str; 24] = [
 pub struct Settings {
     pub installs: Vec<Install>,
     pub templates: Vec<Template>,
+    /// Spielstand-Zeitmaschine ausgeschaltet
+    pub saves_off: bool,
+    /// Eigener Sicherungsordner (z. B. in OneDrive); leer = im Datenordner
+    pub saves_dir: String,
     pub default_install: String,
     pub igdb_client_id: String,
     pub igdb_client_secret: String,
@@ -463,6 +467,12 @@ pub fn clean_settings(body: &Map<String, Value>, current: &Settings) -> Settings
                 Some(Template { id, name, values })
             })
             .collect();
+    }
+    if let Some(v) = body.get("saves_off") {
+        s.saves_off = val_bool(v);
+    }
+    if let Some(v) = body.get("saves_dir") {
+        s.saves_dir = single_line(&val_str(v));
     }
     if let Some(v) = body.get("default_install") {
         s.default_install = val_str(v);

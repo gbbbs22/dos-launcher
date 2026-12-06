@@ -180,6 +180,8 @@ pub fn launch(
     mode: &str,
     on_exit: impl Fn() + Send + 'static,
 ) -> Result<String, String> {
+    let settings = store.settings();
+    let saves_root = (!settings.saves_off).then(|| crate::saves_root(store, &settings));
     if !["play", "setup", "dos"].contains(&mode) {
         return Err("Unbekannter Startmodus".into());
     }
@@ -200,7 +202,10 @@ pub fn launch(
         return Err(format!("Start-Datei nicht gefunden: {}", game.exe));
     }
 
-    let inst = resolve_install(&store.settings(), &game.dosbox)?;
+    let inst = resolve_install(&settings, &game.dosbox)?;
+    if let Some(root) = &saves_root {
+        crate::saves::before_session(root, &game);
+    }
     let conf = store.confs().join(format!("{id}-{mode}.conf"));
     fs::write(&conf, build_conf(&game, mode, &inst.variant))
         .map_err(|e| format!("Konfiguration konnte nicht geschrieben werden: {e}"))?;
@@ -254,6 +259,10 @@ pub fn launch(
                 }
                 Ok(())
             });
+        }
+        // Zeitmaschine: geänderte Dateien (Spielstände) sichern
+        if let Some(root) = &saves_root {
+            let _ = crate::saves::snapshot(root, &game, "session", secs);
         }
         on_exit();
     });

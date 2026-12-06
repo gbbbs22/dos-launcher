@@ -295,6 +295,7 @@ function openDetail(id) {
           ${g.setup_exe ? '<button class="btn" id="dSetup">⚙ Setup</button>' : ''}
           <button class="btn" id="dDos" title="DOSBox mit gemountetem Spielordner, ohne Spiel zu starten">C:\\&gt; DOS-Eingabe</button>
           <button class="btn" id="dFolder">📁 Ordner</button>
+          <button class="btn" id="dSaves" title="Spielstand-Zeitmaschine">⏳ Spielstände</button>
         </div>
         ${g.year && eraFor(g.year) && hasDefaultHardware(g) ? `<div class="suggest">
           <div><b>Passende Hardware für ${esc(g.year)}</b><span class="help">${esc(eraFor(g.year).name)}</span></div>
@@ -342,6 +343,7 @@ function openDetail(id) {
     try { await api('DELETE', `/games/${id}/cover`); await reloadGames(); } catch (e) { fail(e); }
   });
   $('#dEdit', box).onclick = () => openEditor(g);
+  $('#dSaves', box).onclick = () => openSaves(id);
   $('#dEra', box)?.addEventListener('click', async () => {
     try { await api('PUT', `/games/${id}`, eraFor(g.year).values); toast('Hardware eingestellt', 'ok'); await reloadGames(); } catch (e) { fail(e); }
   });
@@ -993,6 +995,12 @@ function openSettings() {
         </div>
       </div>
       <div class="box">
+        <h3>⏳ Spielstand-Zeitmaschine</h3>
+        <label class="check"><input type="checkbox" id="sSavesOn" ${s.saves_off ? '' : 'checked'}> Spielstände nach jedem Spielen automatisch sichern</label>
+        <p class="help">Sicherungsordner – z. B. ein Ordner in OneDrive oder Dropbox, dann sind die Spielstände auch auf anderen PCs da. Leer = <code>${esc(s.saves_default || '')}</code></p>
+        <div class="path-row"><input class="input" id="sSavesDir" value="${esc(s.saves_dir || '')}" placeholder="Standard-Ordner" spellcheck="false"><button class="btn" id="sSavesPick">…</button></div>
+      </div>
+      <div class="box">
         <h3>Eigene Vorlagen</h3>
         <p class="help">Eigene Vorlagen legst du im Bearbeiten-Dialog eines Spiels mit „Als Vorlage speichern …“ an.</p>
         <div id="tplList"></div>
@@ -1017,6 +1025,9 @@ function openSettings() {
   invoke('app_version').then((v) => ($('#sVer', box).textContent = v)).catch(() => {});
   $('#sUpd', box).onclick = () => checkUpdate(true);
   $('#sDbgl', box).onclick = openDbglImport;
+  $('#sSavesPick', box).onclick = async () => {
+    try { const { path } = await api('POST', '/pick', { kind: 'folder', start: $('#sSavesDir', box).value }); if (path) $('#sSavesDir', box).value = path; } catch (e) { fail(e); }
+  };
 
   const renderInst = () => {
     const el = $('#inst', box);
@@ -1073,6 +1084,7 @@ function openSettings() {
     try {
       state.settings = await api('PUT', '/settings', {
         installs: s.installs, default_install: s.default_install, templates: s.templates || [],
+        saves_off: !$('#sSavesOn', box).checked, saves_dir: $('#sSavesDir', box).value,
         moby_api_key: $('#sMoby', box).value, igdb_client_id: $('#sIgdbId', box).value, igdb_client_secret: $('#sIgdbSec', box).value,
       });
       state.status = await api('GET', '/status');
@@ -1081,6 +1093,62 @@ function openSettings() {
       closeModal();
     } catch (e) { fail(e); }
   };
+}
+
+/* ---------------------------------------------------------------- Spielstand-Zeitmaschine */
+const SAVE_KIND = { session: 'Nach dem Spielen', manual: 'Manuell gesichert', 'before-restore': 'Automatisch vor Wiederherstellung' };
+const fmtFull = (ts) => new Date(ts * 1000).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fmtSize = (b) => (b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1048576).toFixed(1)} MB`);
+
+async function openSaves(id) {
+  const g = gameById(id);
+  const box = modal(`
+    <div class="m-head"><h2>⏳ Spielstände – ${esc(g.name)}</h2><button class="x" data-close>×</button></div>
+    <div class="m-body">
+      ${state.settings?.saves_off ? '<div class="banner" style="margin:0 0 14px">Die automatische Sicherung ist in den Einstellungen ausgeschaltet.</div>' : ''}
+      <p class="help">Nach jedem Spielen sichert der Launcher automatisch alle Dateien im Spielordner, die sich geändert haben – also deine Spielstände.
+      Mit „Wiederherstellen“ springst du zu einem früheren Stand zurück; der aktuelle Stand wird vorher automatisch gesichert.</p>
+      <div class="scrape-bar"><button class="btn primary" id="svNow">Jetzt sichern</button><button class="btn" id="svDir">📁 Sicherungsordner</button></div>
+      <div id="svList"><div class="spinner"></div></div>
+    </div>
+    <div class="m-foot"><button class="btn left" id="svBack">← Zurück zum Spiel</button><button class="btn primary" data-close>OK</button></div>`, 'wide');
+  $('#svBack', box).onclick = () => openDetail(id);
+  $('#svDir', box).onclick = () => invoke('open_saves_dir', { id }).catch((e) => toast(String(e), 'error'));
+  const load = async () => {
+    const list = $('#svList', box);
+    try {
+      const snaps = await invoke('list_saves', { id });
+      if (!snaps.length) {
+        list.innerHTML = '<p class="help" style="margin-top:14px">Noch keine Sicherungen. Die erste entsteht automatisch, wenn du das Spiel startest und dabei etwas speicherst.</p>';
+        return;
+      }
+      list.innerHTML = `<div class="timeline">${snaps.map((sn) => `
+        <div class="snap" data-snap="${sn.id}">
+          <div class="snap-dot ${sn.kind}"></div>
+          <div class="snap-main">
+            <b>${fmtFull(sn.time)}</b>
+            <span class="help">${SAVE_KIND[sn.kind] || sn.kind}${sn.seconds ? ` · ${fmtTime(sn.seconds)} gespielt` : ''} · ${sn.files.length} Datei${sn.files.length === 1 ? '' : 'en'}</span>
+            <details><summary class="help">Dateien anzeigen</summary><div class="snap-files">${sn.files.map((f) => `${esc(f.path)} <span class="help">${fmtSize(f.size)}</span>`).join('<br>')}
+              ${sn.skipped.length ? `<br><span class="bad">Nicht gesichert (zu groß): ${sn.skipped.map(esc).join(', ')}</span>` : ''}</div></details>
+          </div>
+          <div class="snap-act"><button class="btn" data-restore="${sn.id}">Wiederherstellen</button><button class="btn danger" data-sdel="${sn.id}" title="Sicherung löschen">✕</button></div>
+        </div>`).join('')}</div>`;
+      $$('[data-restore]', list).forEach((b) => (b.onclick = async () => {
+        const sn = snaps.find((x) => x.id === b.dataset.restore);
+        if (!confirm(`Spielstand vom ${fmtFull(sn.time)} wiederherstellen?\n\nDer aktuelle Stand wird vorher automatisch gesichert und kann jederzeit zurückgeholt werden.`)) return;
+        b.disabled = true;
+        try { const n = await invoke('restore_save', { id, snap: sn.id }); toast(`${n} Datei(en) wiederhergestellt`, 'ok'); load(); } catch (e) { toast(String(e), 'error'); b.disabled = false; }
+      }));
+      $$('[data-sdel]', list).forEach((b) => (b.onclick = async () => {
+        if (!confirm('Diese Sicherung endgültig löschen? Das kann nicht rückgängig gemacht werden.')) return;
+        try { await invoke('delete_save', { id, snap: b.dataset.sdel }); load(); } catch (e) { toast(String(e), 'error'); }
+      }));
+    } catch (e) { list.innerHTML = `<p class="bad">${esc(String(e))}</p>`; }
+  };
+  $('#svNow', box).onclick = async () => {
+    try { const sn = await invoke('save_now', { id }); toast(sn ? `${sn.files.length} geänderte Datei(en) gesichert` : 'Seit der letzten Sicherung hat sich nichts geändert', sn ? 'ok' : 'info'); load(); } catch (e) { toast(String(e), 'error'); }
+  };
+  load();
 }
 
 /* ---------------------------------------------------------------- Auswahl & Mehrfachbearbeitung */

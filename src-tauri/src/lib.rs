@@ -4,6 +4,7 @@ mod conf;
 mod dbgl;
 mod dosbox;
 mod model;
+mod saves;
 mod scan;
 mod scrape;
 mod store;
@@ -21,6 +22,11 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
+
+/// Ordner für die Spielstand-Sicherungen
+pub(crate) fn saves_root(store: &Store, s: &model::Settings) -> PathBuf {
+    if s.saves_dir.trim().is_empty() { store.dir.join("saves") } else { PathBuf::from(s.saves_dir.trim()) }
+}
 
 #[derive(Clone)]
 struct AppState {
@@ -270,6 +276,7 @@ fn settings_json(st: &AppState) -> Value {
     let mut v = serde_json::to_value(st.store.settings()).unwrap_or(json!({}));
     v["variants"] = json!(VARIANTS.iter().map(|(k, n)| (k.to_string(), json!(n))).collect::<Map<_, _>>());
     v["data_dir"] = json!(st.store.dir.to_string_lossy());
+    v["saves_default"] = json!(st.store.dir.join("saves").to_string_lossy());
     v
 }
 
@@ -350,6 +357,58 @@ async fn scrape_details(state: State<'_, AppState>, source: String, gameref: Str
     tauri::async_runtime::spawn_blocking(move || scrape::details(&source, &st.store.settings(), &gameref))
         .await
         .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------------------
+// Spielstand-Zeitmaschine
+// ---------------------------------------------------------------------------
+fn game_of(st: &AppState, id: &str) -> Res<Game> {
+    st.store.games().into_iter().find(|g| g.id == id).ok_or_else(|| "Spiel nicht gefunden".to_string())
+}
+
+#[tauri::command]
+fn list_saves(state: State<AppState>, id: String) -> Res<Vec<saves::Snapshot>> {
+    let g = game_of(&state, &id)?;
+    Ok(saves::list(&saves_root(&state.store, &state.store.settings()), &g))
+}
+
+#[tauri::command]
+async fn save_now(state: State<'_, AppState>, id: String) -> Res<Option<saves::Snapshot>> {
+    let st = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let g = game_of(&st, &id)?;
+        saves::snapshot(&saves_root(&st.store, &st.store.settings()), &g, "manual", 0)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn restore_save(state: State<'_, AppState>, id: String, snap: String) -> Res<usize> {
+    let st = state.inner().clone();
+    if dosbox::is_running(&st.running, &id) {
+        return Err("Das Spiel läuft gerade – bitte erst beenden.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let g = game_of(&st, &id)?;
+        saves::restore(&saves_root(&st.store, &st.store.settings()), &g, &snap)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn delete_save(state: State<AppState>, id: String, snap: String) -> Res<()> {
+    let g = game_of(&state, &id)?;
+    saves::delete(&saves_root(&state.store, &state.store.settings()), &g, &snap)
+}
+
+#[tauri::command]
+fn open_saves_dir(app: AppHandle, state: State<AppState>, id: String) -> Res<()> {
+    let g = game_of(&state, &id)?;
+    let dir = saves::game_dir(&saves_root(&state.store, &state.store.settings()), &g);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    app.opener().open_path(dir.to_string_lossy().to_string(), None::<&str>).map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -519,7 +578,8 @@ pub fn run() {
             get_settings, save_settings, detect_installs, get_status,
             pick, scan_folder, scrape_search, scrape_details,
             app_version, check_update, install_update,
-            dbgl_preview, dbgl_import
+            dbgl_preview, dbgl_import,
+            list_saves, save_now, restore_save, delete_save, open_saves_dir
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten des DOS-Launchers");
