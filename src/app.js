@@ -340,6 +340,7 @@ function openDetail(id) {
           <button class="btn" id="dSaves" title="Spielstand-Zeitmaschine">⏳ Spielstände</button>
           <button class="btn" id="dDoc" title="Hilfe, wenn ein Spiel nicht richtig läuft">🩺 Doktor</button>
           <button class="btn" id="dNet" title="Mit Freunden über Netzwerk oder Internet spielen (IPX)">🌐 Mehrspieler</button>
+          <button class="btn" id="dComm" title="Erprobte Einstellungen anderer Spieler finden oder eigene teilen">👥 Community</button>
         </div>
         ${g.year && eraFor(g.year) && hasDefaultHardware(g) ? `<div class="suggest">
           <div><b>Passende Hardware für ${esc(g.year)}</b><span class="help">${esc(eraFor(g.year).name)}</span></div>
@@ -391,6 +392,7 @@ function openDetail(id) {
   $('#dSaves', box).onclick = () => openSaves(id);
   $('#dDoc', box).onclick = () => openDoctor(id);
   $('#dNet', box).onclick = () => openMultiplayer(id);
+  $('#dComm', box).onclick = () => openCommunity(id);
   loadShots(id, $('#dShots', box));
   $('#dEra', box)?.addEventListener('click', async () => {
     try { await api('PUT', `/games/${id}`, eraFor(g.year).values); toast('Hardware eingestellt', 'ok'); await reloadGames(); } catch (e) { fail(e); }
@@ -1206,6 +1208,77 @@ function openLightbox(id, shots, i) {
   document.addEventListener('keydown', key, true);
   show();
   document.body.append(lb);
+}
+
+/* ---------------------------------------------------------------- Community-Konfigurationen */
+const SUMMARY_KEYS = [['machine', 'Grafik'], ['cycles', 'Zyklen'], ['core', 'Kern'], ['memsize', 'RAM'], ['sbtype', 'Sound'], ['gus', 'GUS'], ['output', 'Ausgabe'], ['scaler', 'Scaler'], ['shader', 'Shader']];
+const summarize = (v) => SUMMARY_KEYS.filter(([k]) => v[k] !== undefined && v[k] !== '').map(([k, l]) => `${l}: ${v[k]}${k === 'memsize' ? ' MB' : ''}`).concat(v.opts ? Object.entries(v.opts).map(([k, x]) => `${k.split('.')[1]}=${x}`) : []).join(' · ');
+
+async function openCommunity(id) {
+  const g = gameById(id);
+  const info = await invoke('community_info');
+  const inst = (state.settings?.installs || []).find((i) => i.id === g.dosbox) || (state.settings?.installs || []).find((i) => i.id === state.settings.default_install);
+  const variant = inst?.variant || 'staging';
+  const box = modal(`
+    <div class="m-head"><h2>👥 Community – ${esc(g.name)}</h2><button class="x" data-close>×</button></div>
+    <div class="tabs"><button class="tab active" data-t="find">Konfigurationen finden</button><button class="tab" data-t="share">Meine teilen</button></div>
+    <div class="m-body">
+      <div data-p="find">
+        <p class="help">Erprobte Einstellungen anderer Spieler. Übernommen werden nur technische Einstellungen (Grafik, CPU, Sound, Eingabe) – keine Pfade und keine Befehle. Deine Ordner und Start-Dateien bleiben unverändert.</p>
+        <div class="scrape-bar"><input class="input" id="coQ" value="${esc(g.name)}"><button class="btn primary" id="coGo">Suchen</button></div>
+        <div id="coOut"></div>
+      </div>
+      <div data-p="share" style="display:none">
+        <p class="help">Läuft das Spiel bei dir gut? Teile deine Einstellungen. Sie werden auf der GitHub-Seite des Projekts veröffentlicht – dafür brauchst du ein (kostenloses) GitHub-Konto. Geteilt wird nur Technik, keine Pfade.</p>
+        <div class="field full"><label>Wie gut läuft es? (optional)</label><textarea class="prose" id="coNote" placeholder="z. B. Läuft perfekt inkl. Musik; im Setup Sound Blaster 16, 220/7/1 wählen."></textarea></div>
+        <div class="box" style="margin-top:12px"><h3>Was geteilt wird</h3><div id="coShareSum" class="help">…</div></div>
+        <button class="btn primary" id="coShare">Auf GitHub veröffentlichen ↗</button>
+        <p class="help" style="margin-top:8px">Es öffnet sich dein Browser mit einem fertig ausgefüllten Beitrag – du musst ihn dort nur noch absenden.</p>
+      </div>
+    </div>
+    <div class="m-foot"><button class="btn left" id="coBack">← Zurück zum Spiel</button><button class="btn" id="coWeb">Alle auf GitHub ansehen ↗</button></div>`, 'wide');
+  $$('.tab', box).forEach((t) => (t.onclick = () => {
+    $$('.tab', box).forEach((x) => x.classList.toggle('active', x === t));
+    $$('[data-p]', box).forEach((p) => (p.style.display = p.dataset.p === t.dataset.t ? '' : 'none'));
+  }));
+  $('#coBack', box).onclick = () => openDetail(id);
+  $('#coWeb', box).onclick = () => openExternal(`https://github.com/${info.repo}/issues?q=${encodeURIComponent(`is:issue "${info.prefix}"`)}`);
+
+  const out = $('#coOut', box);
+  const search = async () => {
+    out.innerHTML = '<div class="spinner"></div>';
+    try {
+      const list = await invoke('community_search', { query: $('#coQ', box).value });
+      if (!list.length) { out.innerHTML = '<p class="help">Noch keine Konfiguration gefunden. Läuft das Spiel bei dir gut, teile doch deine!</p>'; return; }
+      out.innerHTML = list.map((e, i) => `<div class="co-entry">
+        <div class="co-main"><b>${esc(e.title)}</b>
+          <span class="help">von ${esc(e.author)} · ${esc(e.created)}${e.variant ? ' · ' + esc(e.variant) : ''} · 👍 ${e.likes}</span>
+          <div class="co-sum">${esc(summarize(e.values))}</div>
+          ${e.notes ? `<div class="co-notes">${esc(e.notes)}</div>` : ''}</div>
+        <div class="snap-act"><button class="btn primary" data-co="${i}">Übernehmen</button>${e.url ? `<button class="btn ghost" data-cou="${i}" title="Auf GitHub ansehen / bewerten">↗</button>` : ''}</div></div>`).join('');
+      $$('[data-co]', out).forEach((b) => (b.onclick = async () => {
+        try { await api('PUT', `/games/${id}`, list[+b.dataset.co].values); await reloadGames(); toast('Konfiguration übernommen – probier es aus!', 'ok'); } catch (e) { fail(e); }
+      }));
+      $$('[data-cou]', out).forEach((b) => (b.onclick = () => openExternal(list[+b.dataset.cou].url)));
+    } catch (e) { out.innerHTML = `<p class="bad">${esc(String(e))}</p>`; }
+  };
+  $('#coGo', box).onclick = search;
+  $('#coQ', box).onkeydown = (e) => { if (e.key === 'Enter') search(); };
+  search();
+
+  // Teilen
+  const raw = Object.fromEntries(['machine', 'core', 'cycles', 'memsize', 'sbtype', 'gus', 'mpu401', 'fullscreen', 'aspect', 'output', 'frameskip', 'scaler', 'scaler_forced', 'fullresolution', 'windowresolution', 'fulldouble', 'shader', 'integer_scaling', 'loadfix', 'loadfix_kb'].map((k) => [k, g[k]]).filter(([, v]) => v !== '' && v !== undefined && v !== null));
+  raw.opts = g.opts || {};
+  let values = null;
+  try { values = await invoke('community_sanitize', { values: raw }); $('#coShareSum', box).textContent = summarize(values); } catch (e) { $('#coShareSum', box).textContent = String(e); }
+  $('#coShare', box).onclick = () => {
+    if (!values) return;
+    const data = { app: 'dos-launcher', game: { name: g.name, year: g.year || '' }, variant, values };
+    const note = $('#coNote', box).value.trim();
+    const body = `${note || 'Diese Einstellungen funktionieren bei mir gut.'}\n\n\`\`\`json\n${JSON.stringify(data, null, 1)}\n\`\`\`\n\n_Geteilt mit DOS-Launcher – in der Spielansicht unter „👥 Community“ übernehmen._`;
+    const title = `${info.prefix} ${g.name}${g.year ? ' (' + g.year + ')' : ''} – ${installName(g.dosbox).replace(' (Standard)', '')}`;
+    openExternal(`https://github.com/${info.repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`);
+  };
 }
 
 /* ---------------------------------------------------------------- Mehrspieler (IPX) */

@@ -471,3 +471,10 @@ body.in-couch { overflow: hidden; }
 .mp-addr { display: grid; grid-template-columns: 80px auto 1fr auto; gap: 10px; align-items: center; padding: 4px 0; }
 .mp-addr code { font-size: 16px; padding: 4px 10px; color: var(--accent); }
 .m-body ol { padding-left: 20px; line-height: 1.7; }
+
+/* Community */
+.co-entry { display: flex; gap: 14px; align-items: flex-start; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; }
+.co-main { flex: 1; min-width: 0; }
+.co-main b { display: block; }
+.co-sum { font: 12px/1.6 var(--mono); color: #b8f5c8; margin-top: 6px; }
+.co-notes { margin-top: 6px; white-space: pre-wrap; color: #c9cdd8; font-size: 13px; }

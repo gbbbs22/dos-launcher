@@ -1,5 +1,6 @@
 //! DOS-Launcher – Tauri-Anwendung. Die Oberfläche (src/) ruft die Befehle hier per `invoke` auf.
 
+mod community;
 mod conf;
 mod dbgl;
 mod doctor;
@@ -361,6 +362,25 @@ async fn scrape_details(state: State<'_, AppState>, source: String, gameref: Str
 }
 
 // ---------------------------------------------------------------------------
+// Community-Konfigurationen
+// ---------------------------------------------------------------------------
+#[tauri::command]
+async fn community_search(query: String) -> Res<Vec<community::Entry>> {
+    tauri::async_runtime::spawn_blocking(move || community::search(&query)).await.map_err(|e| e.to_string())?
+}
+
+/// Prüft eine Konfiguration (auch die eigene vor dem Teilen) und gibt nur die erlaubten Werte zurück
+#[tauri::command]
+fn community_sanitize(values: Value) -> Res<Map<String, Value>> {
+    community::sanitize(&values).ok_or_else(|| "Keine teilbaren Einstellungen gefunden.".to_string())
+}
+
+#[tauri::command]
+fn community_info() -> Value {
+    json!({ "repo": community::REPO, "prefix": community::TITLE_PREFIX })
+}
+
+// ---------------------------------------------------------------------------
 // Mehrspieler: eigene Adressen anzeigen
 // ---------------------------------------------------------------------------
 #[tauri::command]
@@ -703,7 +723,8 @@ pub fn run() {
             app_version, check_update, install_update,
             dbgl_preview, dbgl_import,
             list_saves, save_now, restore_save, delete_save, open_saves_dir,
-            diagnose, list_captures, open_captures_dir, cover_from_capture, my_addresses
+            diagnose, list_captures, open_captures_dir, cover_from_capture, my_addresses,
+            community_search, community_sanitize, community_info
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten des DOS-Launchers");
