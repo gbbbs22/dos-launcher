@@ -67,10 +67,10 @@ npm run build    # erzeugt den Installer in src-tauri/target/release/bundle/
 
 Bei jedem Push auf `main` baut GitHub eine Testversion (Reiter **Actions** → Lauf → **Artifacts**).
 
-**Neue Version veröffentlichen:**
-1. Versionsnummer in `package.json`, `src-tauri/Cargo.toml` und `src-tauri/tauri.conf.json` erhöhen
-2. Tag setzen und hochladen, z. B. `git tag v0.4.0 && git push origin v0.4.0`
-3. GitHub baut und veröffentlicht das Release; installierte Programme bieten beim Start das Update an.
+**Neue Version veröffentlichen:** Versionsnummer in `package.json`, `src-tauri/Cargo.toml` und
+`src-tauri/tauri.conf.json` erhöhen und auf `main` hochladen. GitHub erkennt die neue Nummer, baut und
+veröffentlicht das Release automatisch; installierte Programme bieten beim Start das Update an.
+(Abschaltbar über `AUTO_RELEASE` in `.github/workflows/build.yml` – dann Releases von Hand anlegen.)
 
 Updates sind signiert. Dafür braucht das Projekt die Secrets `TAURI_SIGNING_PRIVATE_KEY` und
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (Settings → Secrets and variables → Actions).

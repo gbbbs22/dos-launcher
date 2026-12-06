@@ -1,8 +1,13 @@
 name: Build
 
-# Baut den Windows-Installer
-#  - bei jedem Push auf main  → Testversion unter „Actions“ → Lauf anklicken → „Artifacts“
-#  - bei einem Tag wie v0.3.0 → veröffentlichtes Release; installierte Programme bieten das Update an
+# Baut den Windows-Installer.
+#  - Push auf main mit NEUER Versionsnummer (src-tauri/tauri.conf.json)
+#      → veröffentlicht automatisch ein Release „vX.Y.Z“; installierte Programme bieten das Update an
+#  - Push auf main ohne neue Version
+#      → nur Testbuild, Download unter „Actions“ → Lauf → „Artifacts“
+#  - Manuell angelegter Tag/Release (z. B. v0.4.0) → Release mit diesem Tag
+#
+# Automatisches Veröffentlichen abschalten: AUTO_RELEASE unten auf "false" setzen.
 #
 # Benötigte Secrets (Settings → Secrets and variables → Actions):
 #   TAURI_SIGNING_PRIVATE_KEY           Inhalt der privaten Update-Schlüsseldatei
@@ -13,6 +18,9 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+env:
+  AUTO_RELEASE: "true"
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -20,6 +28,24 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+
+      - name: Version prüfen
+        id: ver
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          elif [[ "$AUTO_RELEASE" == "true" && "$GITHUB_REF" == "refs/heads/main" ]] && ! gh release view "v$VER" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Neue Version v$VER – wird veröffentlicht"
+            echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+          else
+            echo "Version v$VER ist bereits veröffentlicht – nur Testbuild"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-node@v4
         with:
@@ -40,9 +66,12 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-          releaseName: "DOS-Launcher ${{ github.ref_name }}"
-          releaseBody: "Download: die Datei *-setup.exe herunterladen und ausführen. Bereits installierte Versionen bieten das Update beim Start automatisch an."
+          tagName: ${{ steps.ver.outputs.tag }}
+          releaseName: "DOS-Launcher v${{ steps.ver.outputs.version }}"
+          releaseBody: |
+            ${{ github.event.head_commit.message }}
+
+            Download: die Datei *-setup.exe herunterladen und ausführen. Bereits installierte Versionen bieten das Update beim Start automatisch an.
           releaseDraft: false
 
       - uses: actions/upload-artifact@v4
