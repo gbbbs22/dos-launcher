@@ -3,7 +3,8 @@
   "identifier": "default",
   "description": "Rechte f\u00fcr das Hauptfenster",
   "windows": [
-    "main"
+    "main",
+    "overlay"
   ],
   "permissions": [
     "core:default",

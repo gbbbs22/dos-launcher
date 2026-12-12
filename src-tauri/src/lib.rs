@@ -6,6 +6,7 @@ mod dbgl;
 mod doctor;
 mod dosbox;
 mod model;
+mod overlay;
 mod pack;
 mod saves;
 mod scan;
@@ -32,7 +33,7 @@ pub(crate) fn saves_root(store: &Store, s: &model::Settings) -> PathBuf {
 }
 
 #[derive(Clone)]
-struct AppState {
+pub(crate) struct AppState {
     store: Arc<Store>,
     running: Running,
 }
@@ -161,9 +162,77 @@ fn get_conf(state: State<AppState>, id: String, mode: String) -> Res<String> {
 #[tauri::command]
 fn launch_game(app: AppHandle, state: State<AppState>, id: String, mode: String, net: Option<dosbox::Net>) -> Res<String> {
     let app2 = app.clone();
-    let name = dosbox::launch(&state.store, &state.running, &id, &mode, net, move || notify(&app2))?;
+    let name = dosbox::launch(&state.store, &state.running, &id, &mode, net, move || {
+        notify(&app2);
+        let a = app2.clone();
+        let _ = app2.run_on_main_thread(move || overlay::sync_shortcut(&a));
+    })?;
+    // Overlay bedient das zuletzt gestartete Spiel
+    let pid = state.running.lock().ok().and_then(|m| m.get(&id).and_then(|c| c.lock().ok().map(|c| c.id()))).unwrap_or(0);
+    *overlay::CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some((id.clone(), pid));
+    overlay::sync_shortcut(&app);
     notify(&app);
     Ok(name)
+}
+
+// ---------------------------------------------------------------------------
+// Spiel-Overlay
+// ---------------------------------------------------------------------------
+#[tauri::command]
+fn overlay_state(state: State<AppState>) -> Res<Value> {
+    let cur = overlay::CURRENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let Some((id, _)) = cur else { return Ok(json!(null)) };
+    let g = game_of(&state, &id)?;
+    let variant = dosbox::resolve_install(&state.store.settings(), &g.dosbox).map(|i| i.variant).unwrap_or_else(|_| "staging".into());
+    // Handbuch-Seiten: Bilder mit „Manual“/„Handbuch“/„Anleitung“ im Namen, sonst alle Bilder
+    let all: Vec<String> = list_captures(state.clone(), id.clone())?.iter().filter_map(|v| v["name"].as_str().map(String::from)).collect();
+    let manual: Vec<String> = all
+        .iter()
+        .filter(|n| {
+            let l = n.to_lowercase();
+            ["manual", "handbuch", "anleitung", "booklet", "reference", "codewheel", "code wheel", "codes"].iter().any(|k| l.contains(k))
+        })
+        .cloned()
+        .collect();
+    let layout = g.opts.get("dos.keyboardlayout").or_else(|| g.opts.get("dos.keyboard_layout")).cloned().unwrap_or_default();
+    Ok(json!({ "game": public(&state, &g), "variant": variant, "manual": if manual.is_empty() { all.clone() } else { manual }, "images": all, "layout": layout }))
+}
+
+#[tauri::command]
+fn overlay_close(app: AppHandle) {
+    overlay::close(&app);
+}
+
+#[tauri::command]
+fn overlay_send(app: AppHandle, strokes: Vec<overlay::Stroke>) -> Res<()> {
+    overlay::send(&app, strokes)
+}
+
+#[tauri::command]
+async fn overlay_action(app: AppHandle, state: State<'_, AppState>, action: String) -> Res<String> {
+    let cur = overlay::CURRENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let Some((id, _)) = cur else { return Err("Kein Spiel aktiv.".into()) };
+    match action.as_str() {
+        "stop" => {
+            overlay::close(&app);
+            dosbox::stop(&state.running, &id)?;
+            Ok("Spiel beendet".into())
+        }
+        "save" => {
+            let st = state.inner().clone();
+            let snap = tauri::async_runtime::spawn_blocking(move || {
+                let g = game_of(&st, &id)?;
+                saves::snapshot(&saves_root(&st.store, &st.store.settings()), &g, "manual", 0)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            Ok(match snap {
+                Some(s) => format!("{} Datei(en) gesichert", s.files.len()),
+                None => "Seit der letzten Sicherung hat sich nichts geändert".into(),
+            })
+        }
+        _ => Err("Unbekannte Aktion".into()),
+    }
 }
 
 #[tauri::command]
@@ -292,6 +361,7 @@ fn get_settings(state: State<AppState>) -> Value {
 fn save_settings(state: State<AppState>, data: Value) -> Res<Value> {
     let s = clean_settings(&obj(data)?, &state.store.settings());
     state.store.save_settings(&s)?;
+    overlay::ENABLED.store(!s.overlay_off, std::sync::atomic::Ordering::SeqCst);
     Ok(settings_json(&state))
 }
 
@@ -716,6 +786,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        overlay::toggle(app);
+                    }
+                })
+                .build(),
+        )
         // Cover-Bilder aus dem Datenordner: cover://localhost/<datei> (Windows: http://cover.localhost/<datei>)
         .register_uri_scheme_protocol("cover", move |ctx, req| {
             let name = req.uri().path().trim_start_matches('/').to_string();
@@ -770,8 +849,22 @@ pub fn run() {
             let dir = data_dir(app.handle());
             let store = Store::new(dir.clone())
                 .map_err(|e| format!("Datenordner {} konnte nicht angelegt werden: {e}", dir.display()))?;
-            store.settings(); // legt beim ersten Start die Einstellungen an und sucht DOSBox
+            let settings = store.settings(); // legt beim ersten Start die Einstellungen an und sucht DOSBox
+            overlay::ENABLED.store(!settings.overlay_off, std::sync::atomic::Ordering::SeqCst);
             app.manage(AppState { store: Arc::new(store), running: Default::default() });
+            // Overlay-Fenster vorbereiten (unsichtbar) und Gamepad im Hintergrund lesen
+            let _ = tauri::WebviewWindowBuilder::new(app, overlay::LABEL, tauri::WebviewUrl::App("overlay.html".into()))
+                .title("DOS-Launcher Overlay")
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .shadow(false)
+                .visible(false)
+                .focused(false)
+                .build();
+            overlay::start_gamepad(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -785,7 +878,8 @@ pub fn run() {
             list_saves, save_now, restore_save, delete_save, open_saves_dir,
             diagnose, list_captures, open_captures_dir, cover_from_capture, my_addresses,
             community_search, community_sanitize, community_info,
-            pick_save, export_pack, import_pack
+            pick_save, export_pack, import_pack,
+            overlay_state, overlay_close, overlay_send, overlay_action
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten des DOS-Launchers");

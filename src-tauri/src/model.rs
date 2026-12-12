@@ -209,6 +209,8 @@ pub struct Settings {
     pub filters: Vec<SavedFilter>,
     /// Spielstand-Zeitmaschine ausgeschaltet
     pub saves_off: bool,
+    /// Spiel-Overlay ausgeschaltet
+    pub overlay_off: bool,
     /// Eigener Sicherungsordner (z. B. in OneDrive); leer = im Datenordner
     pub saves_dir: String,
     pub default_install: String,
@@ -499,6 +501,9 @@ pub fn clean_settings(body: &Map<String, Value>, current: &Settings) -> Settings
                 Some(SavedFilter { id, name, search: get("search"), filter: get("filter"), genre: get("genre"), field: get("field"), value: get("value") })
             })
             .collect();
+    }
+    if let Some(v) = body.get("overlay_off") {
+        s.overlay_off = val_bool(v);
     }
     if let Some(v) = body.get("saves_off") {
         s.saves_off = val_bool(v);

@@ -283,7 +283,7 @@ function renderTable(list, el) {
 async function launch(id, mode = 'play', net = null) {
   try {
     const r = await api('POST', `/games/${id}/launch`, { mode, net });
-    toast(`${gameById(id)?.name || 'Spiel'} startet mit ${r.dosbox} …`, 'ok');
+    toast(`${gameById(id)?.name || 'Spiel'} startet mit ${r.dosbox} …${state.settings?.overlay_off ? '' : ' · Overlay: Select+Start bzw. Strg+Alt+Leertaste'}`, 'ok');
     state.status.running = [...new Set([...state.status.running, id])];
     render();
     if (state.openDetail === id) openDetail(id);
@@ -1067,6 +1067,12 @@ function openSettings() {
         </div>
       </div>
       <div class="box">
+        <h3>🕹 Spiel-Overlay</h3>
+        <label class="check"><input type="checkbox" id="sOverlayOn" ${s.overlay_off ? '' : 'checked'}> Overlay während des Spielens aktivieren</label>
+        <p class="help">Öffnen mit <b>Select + Start</b> (bzw. Xbox-/PS-Taste) am Gamepad oder <b>Strg + Alt + Leertaste</b>. Bildschirmtastatur, Schnelltasten (Esc, F1–F12, J/N …), Handbuch-Seiten und Schnellaktionen – die Tasten werden danach ins Spiel getippt.
+        Funktioniert über DOSBox im Fenster oder im Vollbild auf Desktop-Auflösung; im „exklusiven“ Vollbild alter DOSBox-Versionen kann es verdeckt sein.</p>
+      </div>
+      <div class="box">
         <h3>🎮 Couch-Modus</h3>
         <label class="check"><input type="checkbox" id="sCouchStart" ${restore('couchStart') === '1' ? 'checked' : ''}> Beim Programmstart direkt im Couch-Modus öffnen</label>
         <p class="help">Vollbild-Oberfläche für den Fernseher, bedienbar mit Gamepad (Xbox/PlayStation) oder Tastatur. Öffnen mit 🎮 oder F10, verlassen mit B bzw. Esc.</p>
@@ -1167,7 +1173,7 @@ function openSettings() {
     try {
       state.settings = await api('PUT', '/settings', {
         installs: s.installs, default_install: s.default_install, templates: s.templates || [],
-        saves_off: !$('#sSavesOn', box).checked, saves_dir: $('#sSavesDir', box).value,
+        saves_off: !$('#sSavesOn', box).checked, saves_dir: $('#sSavesDir', box).value, overlay_off: !$('#sOverlayOn', box).checked,
         moby_api_key: $('#sMoby', box).value, igdb_client_id: $('#sIgdbId', box).value, igdb_client_secret: $('#sIgdbSec', box).value,
       });
       state.status = await api('GET', '/status');
