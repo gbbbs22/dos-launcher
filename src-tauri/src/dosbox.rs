@@ -251,6 +251,9 @@ pub fn launch(
 
     let mut cmd = Command::new(&inst.path);
     cmd.arg("-conf").arg(&conf).args(split_args(&inst.args));
+    // SDL minimiert Vollbild-Fenster, sobald sie den Fokus verlieren (z. B. wenn das Overlay
+    // aufgeht). Das wird hier abgeschaltet – gilt für alle SDL2-Versionen (Staging, DOSBox-X).
+    cmd.env("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0");
     if let Some(dir) = Path::new(&inst.path).parent().filter(|d| d.is_dir()) {
         cmd.current_dir(dir);
     }

@@ -51,6 +51,11 @@ pub fn open(app: &AppHandle) {
 
 /// Schließt das Overlay und gibt den Fokus an DOSBox zurück
 pub fn close(app: &AppHandle) {
+    // Erst das Spiel nach vorn holen, dann das Overlay ausblenden – sonst landet der Fokus
+    // kurz woanders und DOSBox im Vollbild bleibt minimiert.
+    if let Some((_, pid)) = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        focus_process(pid);
+    }
     if let Some(win) = app.get_webview_window(LABEL) {
         let _ = win.hide();
     }
@@ -233,8 +238,10 @@ mod win {
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_SCANCODE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetForegroundWindow, ShowWindow, SW_RESTORE,
+        BringWindowToTop, EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+        SetForegroundWindow, ShowWindow, SW_RESTORE,
     };
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 
     pub fn key(scan: u16, extended: bool, up: bool) {
         let mut flags = KEYEVENTF_SCANCODE;
@@ -277,7 +284,15 @@ mod win {
                 if IsIconic(s.found) != 0 {
                     ShowWindow(s.found, SW_RESTORE);
                 }
+                // Windows erlaubt den Fokuswechsel nur dem Vordergrund-Thread: kurz anhängen
+                let me = GetCurrentThreadId();
+                let fg = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
+                let attached = fg != 0 && fg != me && AttachThreadInput(me, fg, 1) != 0;
+                BringWindowToTop(s.found);
                 SetForegroundWindow(s.found);
+                if attached {
+                    AttachThreadInput(me, fg, 0);
+                }
             }
         }
     }
